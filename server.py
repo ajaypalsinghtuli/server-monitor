@@ -1,0 +1,882 @@
+import http.server
+import json
+import multiprocessing
+import os
+import platform
+import shutil
+import socket
+import socketserver
+import subprocess
+import sys
+import threading
+import time
+from urllib.parse import parse_qs, urlparse
+
+PORT = int(os.environ.get("PORT", "5001"))
+SCRIPT_PATH = os.path.abspath(__file__)
+
+try:
+    PAGE_SIZE = os.sysconf("SC_PAGE_SIZE")
+except (ValueError, AttributeError, OSError):
+    PAGE_SIZE = 4096
+
+state_lock = threading.Lock()
+last_cpu_times = {}
+last_net_stats = {"rx": 0, "tx": 0, "time": 0.0}
+
+stress_lock = threading.Lock()
+stress_processes = []
+stress_end_time = 0.0
+
+
+def get_ip_address():
+    candidates = []
+    try:
+        hostname = socket.gethostname()
+        _, _, ips = socket.gethostbyname_ex(hostname)
+        candidates.extend(ips)
+    except Exception:
+        pass
+
+    try:
+        hostname = socket.gethostname()
+        for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
+            addr = info[4][0]
+            if addr not in candidates:
+                candidates.append(addr)
+    except Exception:
+        pass
+
+    for ip in candidates:
+        if ip and not ip.startswith("127."):
+            return ip
+    return candidates[0] if candidates else "127.0.0.1"
+
+
+def get_os_distro_info():
+    distro = platform.system() or "Linux"
+    pretty_name = distro
+    version_id = ""
+    if os.path.isfile("/etc/os-release"):
+        data = {}
+        try:
+            with open("/etc/os-release", "r", encoding="utf-8", errors="replace") as f:
+                for line in f:
+                    line = line.strip()
+                    if "=" in line and not line.startswith("#"):
+                        k, v = line.split("=", 1)
+                        data[k.strip()] = v.strip().strip('"').strip("'")
+            pretty_name = data.get("PRETTY_NAME") or data.get("NAME") or pretty_name
+            version_id = data.get("VERSION_ID", "")
+        except Exception:
+            pass
+    return {"distro": distro, "pretty_name": pretty_name, "version_id": version_id}
+
+
+def format_speed(bytes_per_sec):
+    val = max(0.0, float(bytes_per_sec))
+    if val >= 1024 * 1024:
+        return f"{round(val / (1024 * 1024), 2)} MB/s"
+    return f"{round(val / 1024, 1)} KB/s"
+
+
+def get_net_speed():
+    """Calculates network RX/TX speed from /proc/net/dev."""
+    global last_net_stats
+    rx_bytes, tx_bytes = 0, 0
+    now = time.monotonic()
+    try:
+        with open("/proc/net/dev", "r", encoding="utf-8", errors="replace") as f:
+            for line in f.readlines()[2:]:
+                if ":" not in line:
+                    continue
+                iface, rest = line.split(":", 1)
+                iface = iface.strip()
+                if iface == "lo" or iface.startswith("loop"):
+                    continue
+                parts = rest.split()
+                if len(parts) >= 9:
+                    rx_bytes += int(parts[0])
+                    tx_bytes += int(parts[8])
+    except Exception:
+        pass
+
+    with state_lock:
+        dt = now - last_net_stats["time"] if last_net_stats["time"] > 0 else 0.0
+        if dt > 0:
+            rx_bps = (rx_bytes - last_net_stats["rx"]) / dt
+            tx_bps = (tx_bytes - last_net_stats["tx"]) / dt
+        else:
+            rx_bps, tx_bps = 0.0, 0.0
+        last_net_stats = {"rx": rx_bytes, "tx": tx_bytes, "time": now}
+
+    return f"↓ {format_speed(rx_bps)} | ↑ {format_speed(tx_bps)}"
+
+
+def get_per_core_cpu():
+    global last_cpu_times
+    cores = {}
+    try:
+        with open("/proc/stat", "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if line.startswith("cpu") and not line.startswith("cpu "):
+                    parts = line.split()
+                    core_name = parts[0].upper()
+                    vals = [int(x) for x in parts[1:]]
+                    if len(vals) < 4:
+                        continue
+                    idle = vals[3] + (vals[4] if len(vals) > 4 else 0)
+                    total = sum(vals)
+
+                    with state_lock:
+                        if core_name in last_cpu_times:
+                            prev_idle, prev_total = last_cpu_times[core_name]
+                            idle_delta = idle - prev_idle
+                            total_delta = total - prev_total
+                            if total_delta > 0:
+                                usage = round(
+                                    min(100.0, max(0.0, (1.0 - (idle_delta / total_delta)) * 100.0)),
+                                    1,
+                                )
+                            else:
+                                usage = 0.0
+                        else:
+                            usage = 0.0
+                        last_cpu_times[core_name] = (idle, total)
+
+                    cores[core_name] = usage
+    except Exception:
+        pass
+
+    if not cores:
+        count = os.cpu_count() or 1
+        for idx in range(count):
+            cores[f"CPU{idx}"] = 0.0
+    return cores
+
+
+def get_top_processes(limit=12):
+    procs = []
+    try:
+        for pid in os.listdir("/proc"):
+            if not pid.isdigit():
+                continue
+            try:
+                with open(f"/proc/{pid}/comm", "r", encoding="utf-8", errors="replace") as f:
+                    comm = f.read().strip()
+                with open(f"/proc/{pid}/statm", "r", encoding="utf-8", errors="replace") as f:
+                    statm_parts = f.read().split()
+                    if len(statm_parts) < 2:
+                        continue
+                    rss_pages = int(statm_parts[1])
+                    mem_mb = round((rss_pages * PAGE_SIZE) / (1024 * 1024), 1)
+                procs.append({"pid": int(pid), "name": comm, "mem_mb": mem_mb})
+            except (OSError, ValueError, IndexError):
+                continue
+        procs.sort(key=lambda x: x["mem_mb"], reverse=True)
+        return procs[:limit]
+    except Exception:
+        return []
+
+
+def get_disk_stats(path):
+    try:
+        st = os.statvfs(path)
+        free_bytes = st.f_bavail * st.f_frsize
+        total_bytes = st.f_blocks * st.f_frsize
+        used_bytes = max(0, total_bytes - (st.f_bfree * st.f_frsize))
+        pct = round((used_bytes / total_bytes) * 100, 1) if total_bytes > 0 else 0.0
+        return {
+            "free_gb": round(free_bytes / (1024 ** 3), 2),
+            "total_gb": round(total_bytes / (1024 ** 3), 2),
+            "free_mb": round(free_bytes / (1024 ** 2), 1),
+            "used_pct": pct,
+        }
+    except Exception:
+        return {"free_gb": 0.0, "total_gb": 0.0, "free_mb": 0.0, "used_pct": 0.0}
+
+
+def get_gpu_info():
+    gpus = []
+    nvidia_bin = shutil.which("nvidia-smi")
+    if nvidia_bin:
+        try:
+            proc = subprocess.run(
+                [
+                    nvidia_bin,
+                    "--query-gpu=index,name,utilization.gpu,memory.used,memory.total,temperature.gpu",
+                    "--format=csv,noheader,nounits",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=2.0,
+            )
+            if proc.returncode == 0 and proc.stdout.strip():
+                for line in proc.stdout.strip().splitlines():
+                    parts = [p.strip() for p in line.split(",")]
+                    if len(parts) >= 6:
+                        gpus.append({
+                            "id": f"GPU{parts[0]}",
+                            "name": parts[1],
+                            "util_pct": parts[2],
+                            "mem_used_mb": parts[3],
+                            "mem_total_mb": parts[4],
+                            "temp_c": parts[5],
+                        })
+                return {"available": True, "source": "nvidia-smi", "devices": gpus}
+        except Exception:
+            pass
+
+    drm_path = "/sys/class/drm"
+    if os.path.isdir(drm_path):
+        try:
+            cards = sorted(
+                d for d in os.listdir(drm_path)
+                if d.startswith("card") and "-" not in d
+            )
+            for card in cards:
+                device_dir = os.path.join(drm_path, card, "device")
+                vendor = ""
+                vendor_file = os.path.join(device_dir, "vendor")
+                if os.path.isfile(vendor_file):
+                    with open(vendor_file, "r", encoding="utf-8", errors="replace") as vf:
+                        vendor = vf.read().strip()
+                gpus.append({
+                    "id": card.upper(),
+                    "name": f"DRM Device ({vendor})" if vendor else "DRM Graphics Device",
+                    "util_pct": "N/A",
+                    "mem_used_mb": "N/A",
+                    "mem_total_mb": "N/A",
+                    "temp_c": "N/A",
+                })
+            if gpus:
+                return {"available": True, "source": "sysfs-drm", "devices": gpus}
+        except Exception:
+            pass
+
+    return {"available": False, "source": "none", "devices": []}
+
+
+def get_docker_info():
+    docker_bin = shutil.which("docker")
+    if not docker_bin:
+        return {"installed": False, "daemon_running": False, "containers": [], "note": "Docker CLI not found"}
+
+    try:
+        ps_proc = subprocess.run(
+            [docker_bin, "ps", "-a", "--format", "{{json .}}"],
+            capture_output=True,
+            text=True,
+            timeout=2.5,
+        )
+        if ps_proc.returncode != 0:
+            err_msg = (ps_proc.stderr or ps_proc.stdout or "Docker daemon unavailable").strip()
+            return {"installed": True, "daemon_running": False, "containers": [], "note": err_msg}
+
+        containers_by_name = {}
+        for line in ps_proc.stdout.strip().splitlines():
+            if not line.strip():
+                continue
+            item = json.loads(line)
+            name = item.get("Names", "")
+            containers_by_name[name] = {
+                "id": (item.get("ID") or "")[:12],
+                "name": name,
+                "image": item.get("Image", ""),
+                "state": item.get("State", ""),
+                "status": item.get("Status", ""),
+                "cpu_pct": "0.0%",
+                "mem_usage": "-",
+            }
+
+        stats_proc = subprocess.run(
+            [docker_bin, "stats", "--no-stream", "--format", "{{json .}}"],
+            capture_output=True,
+            text=True,
+            timeout=3.0,
+        )
+        if stats_proc.returncode == 0 and stats_proc.stdout.strip():
+            for line in stats_proc.stdout.strip().splitlines():
+                if not line.strip():
+                    continue
+                st = json.loads(line)
+                cname = st.get("Name", "")
+                if cname in containers_by_name:
+                    containers_by_name[cname]["cpu_pct"] = st.get("CPUPerc", "0.0%")
+                    containers_by_name[cname]["mem_usage"] = st.get("MemUsage", "-")
+
+        return {
+            "installed": True,
+            "daemon_running": True,
+            "containers": list(containers_by_name.values()),
+            "note": "",
+        }
+    except Exception as exc:
+        return {"installed": True, "daemon_running": False, "containers": [], "note": str(exc)}
+
+
+def _stress_worker_loop(end_time):
+    acc = 0.000123
+    while time.monotonic() < end_time:
+        for _ in range(100000):
+            acc = (acc * 1.000003 + 0.000007) % 100000.0
+
+
+def _reap_finished_stress_locked():
+    global stress_processes, stress_end_time
+    now = time.monotonic()
+    alive = []
+    for p in stress_processes:
+        if p.is_alive():
+            if now >= stress_end_time:
+                p.terminate()
+            else:
+                alive.append(p)
+    stress_processes = alive
+    if not stress_processes:
+        stress_end_time = 0.0
+
+
+def trigger_cpu_stress(duration_sec=60, workers=None):
+    global stress_processes, stress_end_time
+    duration = max(5, min(600, int(duration_sec)))
+    max_cores = os.cpu_count() or 1
+    num_workers = max(1, min(64, int(workers) if workers else max_cores))
+
+    with stress_lock:
+        _reap_finished_stress_locked()
+        now = time.monotonic()
+        if stress_processes and now < stress_end_time:
+            rem = int(stress_end_time - now)
+            return {
+                "status": "running",
+                "message": f"CPU stress test already active (~{rem}s left across {len(stress_processes)} worker(s)).",
+            }
+
+        stress_end_time = now + duration
+        procs = []
+        for _ in range(num_workers):
+            p = multiprocessing.Process(
+                target=_stress_worker_loop,
+                args=(stress_end_time,),
+                daemon=True,
+            )
+            p.start()
+            procs.append(p)
+        stress_processes = procs
+
+    def _cleanup():
+        time.sleep(duration + 0.5)
+        with stress_lock:
+            _reap_finished_stress_locked()
+
+    threading.Thread(target=_cleanup, daemon=True).start()
+    return {
+        "status": "started",
+        "message": f"Started {duration}s CPU stress test with {num_workers} worker process(es).",
+    }
+
+
+def get_sys_metrics():
+    mem = {}
+    try:
+        with open("/proc/meminfo", "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                if ":" in line:
+                    key, val = line.split(":", 1)
+                    num_parts = val.strip().split()
+                    if num_parts and num_parts[0].isdigit():
+                        mem[key.strip()] = int(num_parts[0]) // 1024
+    except Exception:
+        pass
+
+    total_ram = mem.get("MemTotal", 0)
+    if "MemAvailable" in mem:
+        avail_ram = mem["MemAvailable"]
+    else:
+        avail_ram = mem.get("MemFree", 0) + mem.get("Buffers", 0) + mem.get("Cached", 0)
+
+    used_ram = max(0, total_ram - avail_ram)
+    ram_pct = round((used_ram / total_ram) * 100, 1) if total_ram > 0 else 0.0
+
+    total_swap = mem.get("SwapTotal", 0)
+    free_swap = mem.get("SwapFree", 0)
+    used_swap = max(0, total_swap - free_swap)
+
+    try:
+        load1, load5, load15 = os.getloadavg()
+    except Exception:
+        load1, load5, load15 = 0.0, 0.0, 0.0
+
+    root_disk = get_disk_stats("/")
+    home_target = "/home" if os.path.exists("/home") else os.path.expanduser("~")
+    home_disk = get_disk_stats(home_target)
+
+    try:
+        with open("/proc/uptime", "r", encoding="utf-8", errors="replace") as f:
+            uptime_sec = float(f.readline().split()[0])
+            days, rem_days = divmod(int(uptime_sec), 86400)
+            hours, remainder = divmod(rem_days, 3600)
+            minutes, seconds = divmod(remainder, 60)
+            if days > 0:
+                uptime_str = f"{days}d {hours}h {minutes}m {seconds}s"
+            else:
+                uptime_str = f"{hours}h {minutes}m {seconds}s"
+    except Exception:
+        uptime_str = "N/A"
+
+    cores = get_per_core_cpu()
+    os_info = get_os_distro_info()
+
+    with stress_lock:
+        _reap_finished_stress_locked()
+        stress_running = bool(stress_processes) and time.monotonic() < stress_end_time
+        stress_remaining = max(0, int(stress_end_time - time.monotonic())) if stress_running else 0
+
+    return {
+        "hostname": platform.node() or socket.gethostname(),
+        "os_pretty": os_info["pretty_name"],
+        "os_version": os_info["version_id"],
+        "kernel": f"{platform.system()} {platform.release()}",
+        "arch": platform.machine() or "unknown",
+        "python_version": sys.version.split()[0],
+        "cpu_count": len(cores) or (os.cpu_count() or 1),
+        "ip": get_ip_address(),
+        "port": PORT,
+        "path": SCRIPT_PATH,
+        "load1": round(load1, 2),
+        "load5": round(load5, 2),
+        "load15": round(load15, 2),
+        "cores_usage": cores,
+        "net_speed": get_net_speed(),
+        "total_ram": total_ram,
+        "used_ram": used_ram,
+        "avail_ram": avail_ram,
+        "ram_pct": ram_pct,
+        "total_swap": total_swap,
+        "used_swap": used_swap,
+        "free_disk": root_disk["free_gb"],
+        "total_disk": root_disk["total_gb"],
+        "disk_pct": root_disk["used_pct"],
+        "home_free_mb": home_disk["free_mb"],
+        "home_free_gb": home_disk["free_gb"],
+        "home_path": home_target,
+        "uptime": uptime_str,
+        "stress_running": stress_running,
+        "stress_remaining": stress_remaining,
+        "gpu": get_gpu_info(),
+        "docker": get_docker_info(),
+        "processes": get_top_processes(limit=12),
+        "timestamp": time.strftime("%H:%M:%S"),
+    }
+
+
+STATUS_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Linux Server Telemetry &amp; Stress Dashboard</title>
+    <style>
+        :root { --bg: #0b1120; --card: #111827; --card-alt: #1e293b; --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8; --border: #1f2937; --warn: #f87171; --ok: #4ade80; }
+        .light-mode { --bg: #f1f5f9; --card: #ffffff; --card-alt: #f8fafc; --text: #0f172a; --muted: #475569; --accent: #0284c7; --border: #cbd5e1; --warn: #dc2626; --ok: #16a34a; }
+        * { box-sizing: border-box; }
+        body { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; background: var(--bg); color: var(--text); margin: 0; padding: 20px; transition: background 0.2s, color 0.2s; }
+        .container { max-width: 1080px; margin: auto; }
+        .header-flex { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; }
+        h1 { color: var(--accent); margin: 0; font-size: 1.35rem; }
+        .badge { background: var(--card-alt); color: var(--accent); border: 1px solid var(--border); font-size: 0.74rem; padding: 3px 8px; border-radius: 5px; margin-top: 8px; display: inline-block; word-break: break-all; }
+        .status-pill { font-size: 0.74rem; padding: 3px 8px; border-radius: 5px; border: 1px solid var(--border); background: var(--card-alt); margin-left: 6px; display: inline-block; }
+        .btn { background: var(--card-alt); color: var(--text); border: 1px solid var(--border); padding: 7px 12px; border-radius: 6px; cursor: pointer; font-size: 0.82rem; font-family: inherit; }
+        .btn:hover { border-color: var(--accent); color: var(--accent); }
+        .btn-action { background: #0284c7; color: #ffffff; border-color: #0284c7; }
+        .btn-action:hover { background: #0369a1; color: #ffffff; }
+        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-top: 16px; }
+        .card { background: var(--card); padding: 16px; border-radius: 10px; border: 1px solid var(--border); margin-top: 16px; }
+        .grid .card { margin-top: 0; }
+        .card h3 { margin: 0 0 10px 0; color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; }
+        .value { font-size: 1.2rem; font-weight: bold; }
+        .sub { font-size: 0.78rem; color: var(--muted); margin-top: 6px; line-height: 1.45; }
+        .warn-text { color: var(--warn); font-weight: bold; }
+        .ok-text { color: var(--ok); font-weight: bold; }
+        .bar-bg { background: var(--card-alt); height: 8px; border-radius: 4px; overflow: hidden; margin-top: 8px; }
+        .bar-fill { background: var(--accent); height: 100%; width: 0%; transition: width 0.35s ease; }
+        .cpu-grid, .gpu-grid, .info-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 10px; }
+        .sub-card { font-size: 0.8rem; background: var(--card-alt); padding: 10px; border-radius: 7px; border: 1px solid var(--border); }
+        .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+        .controls-inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+        .input-sm { background: var(--card-alt); color: var(--text); border: 1px solid var(--border); padding: 6px 10px; border-radius: 6px; font-size: 0.82rem; font-family: inherit; width: 100px; }
+        .search-input { background: var(--card-alt); color: var(--text); border: 1px solid var(--border); padding: 6px 10px; border-radius: 6px; font-size: 0.82rem; font-family: inherit; min-width: 210px; }
+        table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.82rem; }
+        th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); }
+        th { color: var(--accent); font-size: 0.76rem; text-transform: uppercase; }
+        .footer { margin-top: 22px; text-align: center; font-size: 0.78rem; color: var(--muted); }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <div class="header-flex">
+            <div>
+                <h1 id="host-title">Linux Server Telemetry</h1>
+                <div class="badge" id="script-loc">Script: Loading...</div>
+                <span class="status-pill" id="stress-badge">Stress: Idle</span>
+                <div id="ip-info" class="sub">Host info loading...</div>
+            </div>
+            <div>
+                <button class="btn" id="pause-btn" onclick="togglePause()">⏸ Pause</button>
+                <button class="btn" onclick="toggleTheme()">🌓 Theme</button>
+            </div>
+        </div>
+
+        <div class="card">
+            <h3>Server &amp; OS Information</h3>
+            <div id="server-info-grid" class="info-grid">Loading server details...</div>
+        </div>
+
+        <div class="grid">
+            <div class="card">
+                <h3>RAM &amp; Swap</h3>
+                <div id="ram-val" class="value">-- MB</div>
+                <div class="bar-bg"><div id="ram-bar" class="bar-fill"></div></div>
+                <div id="ram-sub" class="sub">-- MB free</div>
+            </div>
+
+            <div class="card">
+                <h3>Load Average &amp; Network</h3>
+                <div id="cpu-val" class="value">0.00</div>
+                <div id="net-speed" class="sub">Network: --</div>
+            </div>
+
+            <div class="card">
+                <h3>Root Filesystem (/)</h3>
+                <div id="disk-val" class="value">-- GB</div>
+                <div class="bar-bg"><div id="disk-bar" class="bar-fill"></div></div>
+                <div id="disk-sub" class="sub">of -- GB Total</div>
+            </div>
+
+            <div class="card">
+                <h3 id="home-label">Home Storage</h3>
+                <div id="home-val" class="value">-- MB Free</div>
+                <div id="home-sub" class="sub">Available capacity</div>
+            </div>
+        </div>
+
+        <div class="card">
+            <h3>GPU Telemetry</h3>
+            <div id="gpu-container" class="gpu-grid">Detecting GPU devices...</div>
+        </div>
+
+        <div class="card">
+            <div class="toolbar">
+                <h3>Per-Core CPU Usage &amp; Stress Test</h3>
+                <div class="controls-inline">
+                    <input type="number" id="stress-secs" class="input-sm" value="60" min="5" max="600" title="Duration in seconds">
+                    <input type="number" id="stress-workers" class="input-sm" placeholder="Auto cores" min="1" max="64" title="Worker processes (optional)">
+                    <button class="btn btn-action" onclick="runStressTest()">🔥 Run CPU Stress</button>
+                </div>
+            </div>
+            <div id="cpu-cores" class="cpu-grid">Calculating cores...</div>
+        </div>
+
+        <div class="card">
+            <h3>Docker Containers</h3>
+            <div id="docker-summary" class="sub">Checking Docker status...</div>
+            <table>
+                <thead>
+                    <tr><th>ID</th><th>Name</th><th>Image</th><th>State</th><th>CPU</th><th>Memory</th></tr>
+                </thead>
+                <tbody id="docker-table">
+                    <tr><td colspan="6">Loading containers...</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="card">
+            <div class="toolbar">
+                <h3>Active Top Processes (RSS Memory)</h3>
+                <input type="text" id="proc-filter" class="search-input" placeholder="Filter PID or process name..." oninput="renderProcesses()">
+            </div>
+            <table>
+                <thead>
+                    <tr><th>PID</th><th>Command</th><th>Memory</th></tr>
+                </thead>
+                <tbody id="proc-table">
+                    <tr><td colspan="3">Loading active processes...</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="footer">
+            Updated: <span id="time">--</span> | Polling: <span id="poll-mode">2s</span>
+        </div>
+    </div>
+
+    <script>
+        let isPaused = false;
+        let latestProcesses = [];
+
+        function escapeHtml(str) {
+            return String(str ?? '')
+                .replace(/&/g, '&amp;')
+                .replace(/</g, '&lt;')
+                .replace(/>/g, '&gt;')
+                .replace(/"/g, '&quot;');
+        }
+
+        function toggleTheme() {
+            document.body.classList.toggle('light-mode');
+        }
+
+        function togglePause() {
+            isPaused = !isPaused;
+            document.getElementById('pause-btn').innerText = isPaused ? '▶ Resume' : '⏸ Pause';
+            document.getElementById('poll-mode').innerText = isPaused ? 'Paused' : '2s';
+            if (!isPaused) updateDashboard();
+        }
+
+        async function runStressTest() {
+            const secs = parseInt(document.getElementById('stress-secs').value || '60', 10);
+            const workersVal = document.getElementById('stress-workers').value.trim();
+            const params = new URLSearchParams({ seconds: String(secs) });
+            if (workersVal) params.set('workers', workersVal);
+
+            try {
+                const res = await fetch('/api/stress?' + params.toString());
+                const data = await res.json();
+                alert(data.message);
+                updateDashboard();
+            } catch (err) {
+                alert("Failed to start CPU stress test.");
+            }
+        }
+
+        function renderServerInfo(data) {
+            const grid = document.getElementById('server-info-grid');
+            const items = [
+                { label: 'OS / Distro', val: data.os_pretty || data.kernel },
+                { label: 'Kernel & Arch', val: `${data.kernel} (${data.arch})` },
+                { label: 'Hostname & IP', val: `${data.hostname} (${data.ip}:${data.port})` },
+                { label: 'CPU Cores & Uptime', val: `${data.cpu_count} cores | Up ${data.uptime}` },
+                { label: 'Python Runtime', val: `Python ${data.python_version}` }
+            ];
+            grid.innerHTML = items.map(item => `
+                <div class="sub-card">
+                    <div class="sub" style="margin-top:0;">${escapeHtml(item.label)}</div>
+                    <div style="margin-top:4px;"><b>${escapeHtml(item.val)}</b></div>
+                </div>
+            `).join('');
+        }
+
+        function renderProcesses() {
+            const q = (document.getElementById('proc-filter').value || '').trim().toLowerCase();
+            const filtered = q
+                ? latestProcesses.filter(p => String(p.pid).includes(q) || String(p.name).toLowerCase().includes(q))
+                : latestProcesses;
+
+            const tbody = document.getElementById('proc-table');
+            if (!filtered.length) {
+                tbody.innerHTML = '<tr><td colspan="3">No matching processes.</td></tr>';
+                return;
+            }
+            tbody.innerHTML = filtered.map(p => `
+                <tr>
+                    <td><code>${escapeHtml(p.pid)}</code></td>
+                    <td><b>${escapeHtml(p.name)}</b></td>
+                    <td>${escapeHtml(p.mem_mb)} MB</td>
+                </tr>
+            `).join('');
+        }
+
+        function renderGpu(gpu) {
+            const container = document.getElementById('gpu-container');
+            if (!gpu || !gpu.available || !gpu.devices || !gpu.devices.length) {
+                container.innerHTML = `<div class="sub-card">No discrete GPU telemetry detected (source: ${escapeHtml(gpu?.source || 'none')}).</div>`;
+                return;
+            }
+            container.innerHTML = gpu.devices.map(d => {
+                const utilNum = parseFloat(d.util_pct);
+                const barWidth = Number.isFinite(utilNum) ? Math.min(100, Math.max(0, utilNum)) : 0;
+                const memLine = (d.mem_used_mb !== 'N/A' && d.mem_total_mb !== 'N/A')
+                    ? `VRAM: ${escapeHtml(d.mem_used_mb)} / ${escapeHtml(d.mem_total_mb)} MB`
+                    : 'VRAM: N/A';
+                const tempLine = d.temp_c !== 'N/A' ? ` | Temp: ${escapeHtml(d.temp_c)}°C` : '';
+                return `
+                    <div class="sub-card">
+                        <b>${escapeHtml(d.id)}: ${escapeHtml(d.name)}</b>
+                        <div class="sub">Util: ${escapeHtml(d.util_pct)}${Number.isFinite(utilNum) ? '%' : ''}${tempLine}</div>
+                        <div class="bar-bg"><div class="bar-fill" style="width: ${barWidth}%"></div></div>
+                        <div class="sub">${memLine}</div>
+                    </div>
+                `;
+            }).join('');
+        }
+
+        function renderDocker(docker) {
+            const summary = document.getElementById('docker-summary');
+            const tbody = document.getElementById('docker-table');
+
+            if (!docker || !docker.installed) {
+                summary.innerText = docker?.note || 'Docker not installed on this host.';
+                tbody.innerHTML = '<tr><td colspan="6">No Docker CLI available.</td></tr>';
+                return;
+            }
+            if (!docker.daemon_running) {
+                summary.innerHTML = `<span class="warn-text">Docker daemon not reachable:</span> ${escapeHtml(docker.note || '')}`;
+                tbody.innerHTML = '<tr><td colspan="6">Docker daemon stopped or permission denied.</td></tr>';
+                return;
+            }
+
+            const list = docker.containers || [];
+            summary.innerText = `${list.length} container(s) found`;
+            if (!list.length) {
+                tbody.innerHTML = '<tr><td colspan="6">No containers found.</td></tr>';
+                return;
+            }
+            tbody.innerHTML = list.map(c => `
+                <tr>
+                    <td><code>${escapeHtml(c.id)}</code></td>
+                    <td><b>${escapeHtml(c.name)}</b></td>
+                    <td>${escapeHtml(c.image)}</td>
+                    <td>${escapeHtml(c.status)}</td>
+                    <td>${escapeHtml(c.cpu_pct)}</td>
+                    <td>${escapeHtml(c.mem_usage)}</td>
+                </tr>
+            `).join('');
+        }
+
+        async function updateDashboard() {
+            if (isPaused) return;
+            try {
+                const res = await fetch('/api/stats');
+                const data = await res.json();
+
+                document.getElementById('host-title').innerText = `${data.hostname} — Server Telemetry`;
+                document.getElementById('script-loc').innerText = `Script: ${data.path}`;
+                document.getElementById('ip-info').innerText =
+                    `${data.os_pretty} | ${data.kernel} (${data.arch}) | IP: ${data.ip}:${data.port} | Uptime: ${data.uptime}`;
+
+                const stressBadge = document.getElementById('stress-badge');
+                if (data.stress_running) {
+                    stressBadge.innerText = `🔥 Stress: Running (${data.stress_remaining}s)`;
+                    stressBadge.className = 'status-pill warn-text';
+                } else {
+                    stressBadge.innerText = 'Stress: Idle';
+                    stressBadge.className = 'status-pill ok-text';
+                }
+
+                renderServerInfo(data);
+
+                document.getElementById('ram-val').innerText = `${data.used_ram} / ${data.total_ram} MB (${data.ram_pct}%)`;
+                document.getElementById('ram-bar').style.width = `${data.ram_pct}%`;
+                const swapText = data.total_swap > 0 ? ` | Swap: ${data.used_swap}/${data.total_swap} MB` : '';
+                document.getElementById('ram-sub').innerText = `${data.avail_ram} MB free${swapText}`;
+
+                document.getElementById('cpu-val').innerText = `${data.load1.toFixed(2)}, ${data.load5.toFixed(2)}, ${data.load15.toFixed(2)}`;
+                document.getElementById('net-speed').innerText = `Network: ${data.net_speed}`;
+
+                document.getElementById('disk-val').innerText = `${data.free_disk} GB Free`;
+                document.getElementById('disk-bar').style.width = `${data.disk_pct}%`;
+                document.getElementById('disk-sub').innerText = `of ${data.total_disk} GB Total (${data.disk_pct}% used)`;
+
+                document.getElementById('home-label').innerText = `Storage (${data.home_path})`;
+                const homeVal = document.getElementById('home-val');
+                homeVal.innerText = `${data.home_free_mb} MB Free`;
+                homeVal.className = data.home_free_mb < 500 ? 'value warn-text' : 'value';
+                document.getElementById('home-sub').innerText = `${data.home_free_gb} GB available`;
+
+                document.getElementById('time').innerText = data.timestamp;
+
+                renderGpu(data.gpu);
+
+                const coresContainer = document.getElementById('cpu-cores');
+                const coreKeys = Object.keys(data.cores_usage || {}).sort((a, b) =>
+                    a.localeCompare(b, undefined, { numeric: true })
+                );
+                if (coreKeys.length > 0) {
+                    coresContainer.innerHTML = coreKeys.map(k => `
+                        <div class="sub-card">
+                            <b>${escapeHtml(k)}:</b> ${escapeHtml(data.cores_usage[k])}%
+                            <div class="bar-bg"><div class="bar-fill" style="width: ${escapeHtml(data.cores_usage[k])}%"></div></div>
+                        </div>
+                    `).join('');
+                } else {
+                    coresContainer.innerHTML = '<div class="sub-card">Calculating cores...</div>';
+                }
+
+                renderDocker(data.docker);
+
+                latestProcesses = data.processes || [];
+                renderProcesses();
+            } catch (err) {
+                console.error("Fetch failed:", err);
+            }
+        }
+
+        setInterval(updateDashboard, 2000);
+        updateDashboard();
+    </script>
+</body>
+</html>
+"""
+
+
+class ThreadingServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
+    allow_reuse_address = True
+    daemon_threads = True
+
+
+class ServerHandler(http.server.BaseHTTPRequestHandler):
+    def _send_json(self, payload, status_code=200):
+        body = json.dumps(payload).encode("utf-8")
+        self.send_response(status_code)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _send_html(self, html_str, status_code=200):
+        body = html_str.encode("utf-8")
+        self.send_response(status_code)
+        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        route = parsed.path
+        params = parse_qs(parsed.query)
+
+        if route == "/api/stats":
+            self._send_json(get_sys_metrics())
+        elif route == "/api/stress":
+            secs_raw = params.get("seconds", ["60"])[0]
+            workers_raw = params.get("workers", [""])[0]
+            try:
+                secs = int(secs_raw)
+            except ValueError:
+                secs = 60
+            workers = int(workers_raw) if workers_raw.isdigit() else None
+            self._send_json(trigger_cpu_stress(duration_sec=secs, workers=workers))
+        else:
+            self._send_html(STATUS_HTML)
+
+    def log_message(self, format, *args):
+        pass
+
+
+def main():
+    with ThreadingServer(("", PORT), ServerHandler) as httpd:
+        print(f"[*] Dashboard running on http://0.0.0.0:{PORT} (local: http://localhost:{PORT})")
+        try:
+            httpd.serve_forever()
+        except KeyboardInterrupt:
+            with stress_lock:
+                for p in stress_processes:
+                    if p.is_alive():
+                        p.terminate()
+            print("\n[-] Server stopped.")
+
+
+if __name__ == "__main__":
+    main()
