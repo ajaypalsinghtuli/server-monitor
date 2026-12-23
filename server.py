@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urlparse
 
 PORT = int(os.environ.get("PORT", "5001"))
 SCRIPT_PATH = os.path.abspath(__file__)
+SECTOR_BYTES = 512
 
 try:
     PAGE_SIZE = os.sysconf("SC_PAGE_SIZE")
@@ -23,6 +24,7 @@ except (ValueError, AttributeError, OSError):
 state_lock = threading.Lock()
 last_cpu_times = {}
 last_net_stats = {"rx": 0, "tx": 0, "time": 0.0}
+last_disk_io = {"read_sectors": 0, "write_sectors": 0, "time": 0.0}
 
 stress_lock = threading.Lock()
 stress_processes = []
@@ -78,6 +80,58 @@ def format_speed(bytes_per_sec):
     if val >= 1024 * 1024:
         return f"{round(val / (1024 * 1024), 2)} MB/s"
     return f"{round(val / 1024, 1)} KB/s"
+
+
+def _is_primary_block_device(dev_name):
+    if not dev_name:
+        return False
+    ignored_prefixes = ("loop", "ram", "sr", "dm-", "fd")
+    if dev_name.startswith(ignored_prefixes):
+        return False
+    if os.path.exists(f"/sys/block/{dev_name}/device"):
+        return True
+    if dev_name.startswith(("sd", "vd", "nvme", "mmcblk", "xvd")) and "p" not in dev_name[-3:]:
+        return True
+    return False
+
+
+def get_disk_io_speed():
+    """Calculates disk read/write throughput from /proc/diskstats."""
+    global last_disk_io
+    total_read_sectors = 0
+    total_write_sectors = 0
+    now = time.monotonic()
+
+    try:
+        with open("/proc/diskstats", "r", encoding="utf-8", errors="replace") as f:
+            for line in f:
+                parts = line.split()
+                if len(parts) < 14:
+                    continue
+                dev_name = parts[2]
+                if not _is_primary_block_device(dev_name):
+                    continue
+                read_sectors = int(parts[5])
+                write_sectors = int(parts[9])
+                total_read_sectors += read_sectors
+                total_write_sectors += write_sectors
+    except Exception:
+        pass
+
+    with state_lock:
+        dt = now - last_disk_io["time"] if last_disk_io["time"] > 0 else 0.0
+        if dt > 0:
+            read_bps = ((total_read_sectors - last_disk_io["read_sectors"]) * SECTOR_BYTES) / dt
+            write_bps = ((total_write_sectors - last_disk_io["write_sectors"]) * SECTOR_BYTES) / dt
+        else:
+            read_bps, write_bps = 0.0, 0.0
+        last_disk_io = {
+            "read_sectors": total_read_sectors,
+            "write_sectors": total_write_sectors,
+            "time": now,
+        }
+
+    return f"R {format_speed(read_bps)} | W {format_speed(write_bps)}"
 
 
 def get_net_speed():
@@ -449,6 +503,7 @@ def get_sys_metrics():
         "load15": round(load15, 2),
         "cores_usage": cores,
         "net_speed": get_net_speed(),
+        "disk_io": get_disk_io_speed(),
         "total_ram": total_ram,
         "used_ram": used_ram,
         "avail_ram": avail_ram,
@@ -548,10 +603,11 @@ STATUS_HTML = """<!DOCTYPE html>
             </div>
 
             <div class="card">
-                <h3>Root Filesystem (/)</h3>
+                <h3>Root Disk (/) &amp; I/O</h3>
                 <div id="disk-val" class="value">-- GB</div>
                 <div class="bar-bg"><div id="disk-bar" class="bar-fill"></div></div>
                 <div id="disk-sub" class="sub">of -- GB Total</div>
+                <div id="disk-io" class="sub">Disk I/O: --</div>
             </div>
 
             <div class="card">
@@ -777,6 +833,7 @@ STATUS_HTML = """<!DOCTYPE html>
                 document.getElementById('disk-val').innerText = `${data.free_disk} GB Free`;
                 document.getElementById('disk-bar').style.width = `${data.disk_pct}%`;
                 document.getElementById('disk-sub').innerText = `of ${data.total_disk} GB Total (${data.disk_pct}% used)`;
+                document.getElementById('disk-io').innerText = `I/O: ${data.disk_io || 'N/A'}`;
 
                 document.getElementById('home-label').innerText = `Storage (${data.home_path})`;
                 const homeVal = document.getElementById('home-val');
