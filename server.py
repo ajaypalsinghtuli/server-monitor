@@ -96,7 +96,7 @@ def _is_primary_block_device(dev_name):
 
 
 def get_disk_io_speed():
-    """Calculates disk read/write throughput from /proc/diskstats."""
+    """Calculates disk read/write throughput from /proc/diskstats (Feature 1)."""
     global last_disk_io
     total_read_sectors = 0
     total_write_sectors = 0
@@ -132,6 +132,81 @@ def get_disk_io_speed():
         }
 
     return f"R {format_speed(read_bps)} | W {format_speed(write_bps)}"
+
+
+def _read_sysfs_text(path):
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as f:
+            return f.read().strip()
+    except Exception:
+        return ""
+
+
+def get_thermal_and_power():
+    """Reads thermal zones and power supply status from sysfs (Feature 2)."""
+    zones = []
+    thermal_dir = "/sys/class/thermal"
+    if os.path.isdir(thermal_dir):
+        try:
+            entries = sorted(
+                d for d in os.listdir(thermal_dir)
+                if d.startswith("thermal_zone")
+            )
+            for entry in entries:
+                zone_path = os.path.join(thermal_dir, entry)
+                temp_raw = _read_sysfs_text(os.path.join(zone_path, "temp"))
+                if not temp_raw:
+                    continue
+                try:
+                    temp_c = round(float(temp_raw) / 1000.0, 1)
+                except ValueError:
+                    continue
+                ztype = _read_sysfs_text(os.path.join(zone_path, "type")) or entry
+                zones.append({
+                    "zone": entry,
+                    "label": ztype,
+                    "temp_c": temp_c,
+                })
+        except Exception:
+            pass
+
+    supplies = []
+    power_dir = "/sys/class/power_supply"
+    if os.path.isdir(power_dir):
+        try:
+            entries = sorted(os.listdir(power_dir))
+            for entry in entries:
+                sp_path = os.path.join(power_dir, entry)
+                sp_type = _read_sysfs_text(os.path.join(sp_path, "type")) or "Power"
+                status = _read_sysfs_text(os.path.join(sp_path, "status"))
+                cap_raw = _read_sysfs_text(os.path.join(sp_path, "capacity"))
+                online_raw = _read_sysfs_text(os.path.join(sp_path, "online"))
+
+                capacity_pct = None
+                if cap_raw.isdigit():
+                    capacity_pct = int(cap_raw)
+
+                online = None
+                if online_raw in ("0", "1"):
+                    online = online_raw == "1"
+
+                supplies.append({
+                    "name": entry,
+                    "type": sp_type,
+                    "status": status or ("Online" if online else ("Offline" if online is False else "N/A")),
+                    "capacity_pct": capacity_pct,
+                    "online": online,
+                })
+        except Exception:
+            pass
+
+    max_temp_c = max((z["temp_c"] for z in zones), default=None)
+    return {
+        "available": bool(zones or supplies),
+        "max_temp_c": max_temp_c,
+        "thermal_zones": zones[:8],
+        "power_supplies": supplies[:6],
+    }
 
 
 def get_net_speed():
@@ -504,6 +579,7 @@ def get_sys_metrics():
         "cores_usage": cores,
         "net_speed": get_net_speed(),
         "disk_io": get_disk_io_speed(),
+        "thermal_power": get_thermal_and_power(),
         "total_ram": total_ram,
         "used_ram": used_ram,
         "avail_ram": avail_ram,
@@ -618,6 +694,11 @@ STATUS_HTML = """<!DOCTYPE html>
         </div>
 
         <div class="card">
+            <h3>Thermal &amp; Power Sensors</h3>
+            <div id="thermal-power-container" class="info-grid">Checking thermal &amp; power sensors...</div>
+        </div>
+
+        <div class="card">
             <h3>GPU Telemetry</h3>
             <div id="gpu-container" class="gpu-grid">Detecting GPU devices...</div>
         </div>
@@ -723,6 +804,38 @@ STATUS_HTML = """<!DOCTYPE html>
             `).join('');
         }
 
+        function renderThermalPower(tp) {
+            const container = document.getElementById('thermal-power-container');
+            const zones = tp?.thermal_zones || [];
+            const supplies = tp?.power_supplies || [];
+
+            if (!zones.length && !supplies.length) {
+                container.innerHTML = '<div class="sub-card">No thermal zone or power supply sensors exposed on this host.</div>';
+                return;
+            }
+
+            const cards = [];
+            for (const z of zones) {
+                const isHot = Number(z.temp_c) >= 80;
+                cards.push(`
+                    <div class="sub-card">
+                        <div class="sub" style="margin-top:0;">Thermal (${escapeHtml(z.zone)})</div>
+                        <div style="margin-top:4px;" class="${isHot ? 'warn-text' : ''}">${escapeHtml(z.label)}: ${escapeHtml(z.temp_c)}°C</div>
+                    </div>
+                `);
+            }
+            for (const p of supplies) {
+                const capText = (p.capacity_pct !== null && p.capacity_pct !== undefined) ? ` (${escapeHtml(p.capacity_pct)}%)` : '';
+                cards.push(`
+                    <div class="sub-card">
+                        <div class="sub" style="margin-top:0;">${escapeHtml(p.type)} (${escapeHtml(p.name)})</div>
+                        <div style="margin-top:4px;"><b>${escapeHtml(p.status)}${capText}</b></div>
+                    </div>
+                `);
+            }
+            container.innerHTML = cards.join('');
+        }
+
         function renderProcesses() {
             const q = (document.getElementById('proc-filter').value || '').trim().toLowerCase();
             const filtered = q
@@ -821,6 +934,7 @@ STATUS_HTML = """<!DOCTYPE html>
                 }
 
                 renderServerInfo(data);
+                renderThermalPower(data.thermal_power);
 
                 document.getElementById('ram-val').innerText = `${data.used_ram} / ${data.total_ram} MB (${data.ram_pct}%)`;
                 document.getElementById('ram-bar').style.width = `${data.ram_pct}%`;
