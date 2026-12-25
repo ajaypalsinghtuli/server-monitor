@@ -24,6 +24,7 @@ except (ValueError, AttributeError, OSError):
 state_lock = threading.Lock()
 last_cpu_times = {}
 last_net_stats = {"rx": 0, "tx": 0, "time": 0.0}
+last_net_ifaces = {}
 last_disk_io = {"read_sectors": 0, "write_sectors": 0, "time": 0.0}
 
 stress_lock = threading.Lock()
@@ -209,11 +210,13 @@ def get_thermal_and_power():
     }
 
 
-def get_net_speed():
-    """Calculates network RX/TX speed from /proc/net/dev."""
-    global last_net_stats
-    rx_bytes, tx_bytes = 0, 0
+def get_network_metrics():
+    """Calculates aggregate and per-interface RX/TX speeds plus errors/drops from /proc/net/dev (Feature 3)."""
+    global last_net_stats, last_net_ifaces
+    total_rx, total_tx = 0, 0
     now = time.monotonic()
+    raw_ifaces = {}
+
     try:
         with open("/proc/net/dev", "r", encoding="utf-8", errors="replace") as f:
             for line in f.readlines()[2:]:
@@ -224,22 +227,69 @@ def get_net_speed():
                 if iface == "lo" or iface.startswith("loop"):
                     continue
                 parts = rest.split()
-                if len(parts) >= 9:
-                    rx_bytes += int(parts[0])
-                    tx_bytes += int(parts[8])
+                if len(parts) < 12:
+                    continue
+                rx_bytes = int(parts[0])
+                rx_errs = int(parts[2])
+                rx_drop = int(parts[3])
+                tx_bytes = int(parts[8])
+                tx_errs = int(parts[10])
+                tx_drop = int(parts[11])
+
+                total_rx += rx_bytes
+                total_tx += tx_bytes
+                raw_ifaces[iface] = {
+                    "rx_bytes": rx_bytes,
+                    "tx_bytes": tx_bytes,
+                    "rx_errs": rx_errs,
+                    "rx_drop": rx_drop,
+                    "tx_errs": tx_errs,
+                    "tx_drop": tx_drop,
+                }
     except Exception:
         pass
 
+    interfaces = []
     with state_lock:
         dt = now - last_net_stats["time"] if last_net_stats["time"] > 0 else 0.0
         if dt > 0:
-            rx_bps = (rx_bytes - last_net_stats["rx"]) / dt
-            tx_bps = (tx_bytes - last_net_stats["tx"]) / dt
+            agg_rx_bps = (total_rx - last_net_stats["rx"]) / dt
+            agg_tx_bps = (total_tx - last_net_stats["tx"]) / dt
         else:
-            rx_bps, tx_bps = 0.0, 0.0
-        last_net_stats = {"rx": rx_bytes, "tx": tx_bytes, "time": now}
+            agg_rx_bps, agg_tx_bps = 0.0, 0.0
+        last_net_stats = {"rx": total_rx, "tx": total_tx, "time": now}
 
-    return f"↓ {format_speed(rx_bps)} | ↑ {format_speed(tx_bps)}"
+        new_last_ifaces = {}
+        for iface in sorted(raw_ifaces.keys()):
+            cur = raw_ifaces[iface]
+            prev = last_net_ifaces.get(iface)
+            if prev and (now - prev["time"]) > 0:
+                idt = now - prev["time"]
+                rx_bps = (cur["rx_bytes"] - prev["rx_bytes"]) / idt
+                tx_bps = (cur["tx_bytes"] - prev["tx_bytes"]) / idt
+            else:
+                rx_bps, tx_bps = 0.0, 0.0
+
+            new_last_ifaces[iface] = {
+                "rx_bytes": cur["rx_bytes"],
+                "tx_bytes": cur["tx_bytes"],
+                "time": now,
+            }
+            interfaces.append({
+                "name": iface,
+                "rx_speed": format_speed(rx_bps),
+                "tx_speed": format_speed(tx_bps),
+                "rx_errs": cur["rx_errs"],
+                "rx_drop": cur["rx_drop"],
+                "tx_errs": cur["tx_errs"],
+                "tx_drop": cur["tx_drop"],
+            })
+        last_net_ifaces = new_last_ifaces
+
+    return {
+        "aggregate": f"↓ {format_speed(agg_rx_bps)} | ↑ {format_speed(agg_tx_bps)}",
+        "interfaces": interfaces,
+    }
 
 
 def get_per_core_cpu():
@@ -556,6 +606,7 @@ def get_sys_metrics():
 
     cores = get_per_core_cpu()
     os_info = get_os_distro_info()
+    net_metrics = get_network_metrics()
 
     with stress_lock:
         _reap_finished_stress_locked()
@@ -577,7 +628,8 @@ def get_sys_metrics():
         "load5": round(load5, 2),
         "load15": round(load15, 2),
         "cores_usage": cores,
-        "net_speed": get_net_speed(),
+        "net_speed": net_metrics["aggregate"],
+        "net_interfaces": net_metrics["interfaces"],
         "disk_io": get_disk_io_speed(),
         "thermal_power": get_thermal_and_power(),
         "total_ram": total_ram,
@@ -694,6 +746,18 @@ STATUS_HTML = """<!DOCTYPE html>
         </div>
 
         <div class="card">
+            <h3>Network Interfaces</h3>
+            <table>
+                <thead>
+                    <tr><th>Interface</th><th>Download (RX)</th><th>Upload (TX)</th><th>RX Err / Drop</th><th>TX Err / Drop</th></tr>
+                </thead>
+                <tbody id="net-table">
+                    <tr><td colspan="5">Loading network interfaces...</td></tr>
+                </tbody>
+            </table>
+        </div>
+
+        <div class="card">
             <h3>Thermal &amp; Power Sensors</h3>
             <div id="thermal-power-container" class="info-grid">Checking thermal &amp; power sensors...</div>
         </div>
@@ -802,6 +866,27 @@ STATUS_HTML = """<!DOCTYPE html>
                     <div style="margin-top:4px;"><b>${escapeHtml(item.val)}</b></div>
                 </div>
             `).join('');
+        }
+
+        function renderNetworkInterfaces(interfaces) {
+            const tbody = document.getElementById('net-table');
+            if (!interfaces || !interfaces.length) {
+                tbody.innerHTML = '<tr><td colspan="5">No non-loopback network interfaces found.</td></tr>';
+                return;
+            }
+            tbody.innerHTML = interfaces.map(iface => {
+                const rxIssues = (iface.rx_errs > 0 || iface.rx_drop > 0);
+                const txIssues = (iface.tx_errs > 0 || iface.tx_drop > 0);
+                return `
+                    <tr>
+                        <td><b>${escapeHtml(iface.name)}</b></td>
+                        <td>${escapeHtml(iface.rx_speed)}</td>
+                        <td>${escapeHtml(iface.tx_speed)}</td>
+                        <td class="${rxIssues ? 'warn-text' : ''}">${escapeHtml(iface.rx_errs)} / ${escapeHtml(iface.rx_drop)}</td>
+                        <td class="${txIssues ? 'warn-text' : ''}">${escapeHtml(iface.tx_errs)} / ${escapeHtml(iface.tx_drop)}</td>
+                    </tr>
+                `;
+            }).join('');
         }
 
         function renderThermalPower(tp) {
@@ -934,6 +1019,7 @@ STATUS_HTML = """<!DOCTYPE html>
                 }
 
                 renderServerInfo(data);
+                renderNetworkInterfaces(data.net_interfaces);
                 renderThermalPower(data.thermal_power);
 
                 document.getElementById('ram-val').innerText = `${data.used_ram} / ${data.total_ram} MB (${data.ram_pct}%)`;
