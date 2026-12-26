@@ -30,6 +30,7 @@ last_disk_io = {"read_sectors": 0, "write_sectors": 0, "time": 0.0}
 stress_lock = threading.Lock()
 stress_processes = []
 stress_end_time = 0.0
+SERVER_START_TIME = time.monotonic()
 
 
 def get_ip_address():
@@ -556,6 +557,38 @@ def trigger_cpu_stress(duration_sec=60, workers=None):
     }
 
 
+def stop_cpu_stress():
+    """Stops any active CPU stress worker processes early (Feature 4)."""
+    global stress_processes, stress_end_time
+    stopped = 0
+    with stress_lock:
+        for p in stress_processes:
+            if p.is_alive():
+                p.terminate()
+                p.join(timeout=1.0)
+                stopped += 1
+        stress_processes = []
+        stress_end_time = 0.0
+
+    if stopped > 0:
+        return {"status": "stopped", "message": f"Stopped {stopped} CPU stress worker process(es)."}
+    return {"status": "idle", "message": "No active CPU stress test to stop."}
+
+
+def get_health_status():
+    """Lightweight health response for Docker/reverse-proxy probes (Feature 4)."""
+    with stress_lock:
+        _reap_finished_stress_locked()
+        stress_running = bool(stress_processes) and time.monotonic() < stress_end_time
+
+    return {
+        "status": "ok",
+        "uptime_sec": round(time.monotonic() - SERVER_START_TIME, 1),
+        "stress_running": stress_running,
+        "timestamp": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+    }
+
+
 def get_sys_metrics():
     mem = {}
     try:
@@ -671,9 +704,12 @@ STATUS_HTML = """<!DOCTYPE html>
         .badge { background: var(--card-alt); color: var(--accent); border: 1px solid var(--border); font-size: 0.74rem; padding: 3px 8px; border-radius: 5px; margin-top: 8px; display: inline-block; word-break: break-all; }
         .status-pill { font-size: 0.74rem; padding: 3px 8px; border-radius: 5px; border: 1px solid var(--border); background: var(--card-alt); margin-left: 6px; display: inline-block; }
         .btn { background: var(--card-alt); color: var(--text); border: 1px solid var(--border); padding: 7px 12px; border-radius: 6px; cursor: pointer; font-size: 0.82rem; font-family: inherit; }
-        .btn:hover { border-color: var(--accent); color: var(--accent); }
+        .btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+        .btn:disabled { opacity: 0.45; cursor: not-allowed; }
         .btn-action { background: #0284c7; color: #ffffff; border-color: #0284c7; }
-        .btn-action:hover { background: #0369a1; color: #ffffff; }
+        .btn-action:hover:not(:disabled) { background: #0369a1; color: #ffffff; }
+        .btn-stop { background: #b91c1c; color: #ffffff; border-color: #b91c1c; }
+        .btn-stop:hover:not(:disabled) { background: #991b1b; color: #ffffff; }
         .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-top: 16px; }
         .card { background: var(--card); padding: 16px; border-radius: 10px; border: 1px solid var(--border); margin-top: 16px; }
         .grid .card { margin-top: 0; }
@@ -773,7 +809,8 @@ STATUS_HTML = """<!DOCTYPE html>
                 <div class="controls-inline">
                     <input type="number" id="stress-secs" class="input-sm" value="60" min="5" max="600" title="Duration in seconds">
                     <input type="number" id="stress-workers" class="input-sm" placeholder="Auto cores" min="1" max="64" title="Worker processes (optional)">
-                    <button class="btn btn-action" onclick="runStressTest()">🔥 Run CPU Stress</button>
+                    <button class="btn btn-action" id="stress-start-btn" onclick="runStressTest()">🔥 Run CPU Stress</button>
+                    <button class="btn btn-stop" id="stress-stop-btn" onclick="stopStressTest()" disabled>■ Stop Stress</button>
                 </div>
             </div>
             <div id="cpu-cores" class="cpu-grid">Calculating cores...</div>
@@ -808,7 +845,7 @@ STATUS_HTML = """<!DOCTYPE html>
         </div>
 
         <div class="footer">
-            Updated: <span id="time">--</span> | Polling: <span id="poll-mode">2s</span>
+            Updated: <span id="time">--</span> | Polling: <span id="poll-mode">2s</span> | Health: <code>/healthz</code>
         </div>
     </div>
 
@@ -848,6 +885,17 @@ STATUS_HTML = """<!DOCTYPE html>
                 updateDashboard();
             } catch (err) {
                 alert("Failed to start CPU stress test.");
+            }
+        }
+
+        async function stopStressTest() {
+            try {
+                const res = await fetch('/api/stress/stop');
+                const data = await res.json();
+                alert(data.message);
+                updateDashboard();
+            } catch (err) {
+                alert("Failed to stop CPU stress test.");
             }
         }
 
@@ -1010,12 +1058,18 @@ STATUS_HTML = """<!DOCTYPE html>
                     `${data.os_pretty} | ${data.kernel} (${data.arch}) | IP: ${data.ip}:${data.port} | Uptime: ${data.uptime}`;
 
                 const stressBadge = document.getElementById('stress-badge');
+                const startBtn = document.getElementById('stress-start-btn');
+                const stopBtn = document.getElementById('stress-stop-btn');
                 if (data.stress_running) {
                     stressBadge.innerText = `🔥 Stress: Running (${data.stress_remaining}s)`;
                     stressBadge.className = 'status-pill warn-text';
+                    startBtn.disabled = true;
+                    stopBtn.disabled = false;
                 } else {
                     stressBadge.innerText = 'Stress: Idle';
                     stressBadge.className = 'status-pill ok-text';
+                    startBtn.disabled = false;
+                    stopBtn.disabled = true;
                 }
 
                 renderServerInfo(data);
@@ -1104,8 +1158,12 @@ class ServerHandler(http.server.BaseHTTPRequestHandler):
         route = parsed.path
         params = parse_qs(parsed.query)
 
-        if route == "/api/stats":
+        if route == "/healthz":
+            self._send_json(get_health_status())
+        elif route == "/api/stats":
             self._send_json(get_sys_metrics())
+        elif route == "/api/stress/stop":
+            self._send_json(stop_cpu_stress())
         elif route == "/api/stress":
             secs_raw = params.get("seconds", ["60"])[0]
             workers_raw = params.get("workers", [""])[0]
@@ -1128,10 +1186,7 @@ def main():
         try:
             httpd.serve_forever()
         except KeyboardInterrupt:
-            with stress_lock:
-                for p in stress_processes:
-                    if p.is_alive():
-                        p.terminate()
+            stop_cpu_stress()
             print("\n[-] Server stopped.")
 
 
