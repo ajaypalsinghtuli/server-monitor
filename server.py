@@ -712,6 +712,7 @@ STATUS_HTML = """<!DOCTYPE html>
         .btn-stop:hover:not(:disabled) { background: #991b1b; color: #ffffff; }
         .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-top: 16px; }
         .card { background: var(--card); padding: 16px; border-radius: 10px; border: 1px solid var(--border); margin-top: 16px; }
+        .card.alert-card { border-color: var(--warn); box-shadow: 0 0 0 1px var(--warn); }
         .grid .card { margin-top: 0; }
         .card h3 { margin: 0 0 10px 0; color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; }
         .value { font-size: 1.2rem; font-weight: bold; }
@@ -720,11 +721,15 @@ STATUS_HTML = """<!DOCTYPE html>
         .ok-text { color: var(--ok); font-weight: bold; }
         .bar-bg { background: var(--card-alt); height: 8px; border-radius: 4px; overflow: hidden; margin-top: 8px; }
         .bar-fill { background: var(--accent); height: 100%; width: 0%; transition: width 0.35s ease; }
+        .sparkline { width: 100%; height: 34px; margin-top: 8px; display: block; }
+        .alert-banner { margin-top: 16px; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--warn); background: rgba(248, 113, 113, 0.12); font-size: 0.82rem; display: none; }
+        .threshold-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; font-size: 0.8rem; }
+        .threshold-item { display: flex; align-items: center; gap: 6px; background: var(--card-alt); padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border); }
         .cpu-grid, .gpu-grid, .info-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 10px; }
         .sub-card { font-size: 0.8rem; background: var(--card-alt); padding: 10px; border-radius: 7px; border: 1px solid var(--border); }
         .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
         .controls-inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-        .input-sm { background: var(--card-alt); color: var(--text); border: 1px solid var(--border); padding: 6px 10px; border-radius: 6px; font-size: 0.82rem; font-family: inherit; width: 100px; }
+        .input-sm { background: var(--card-alt); color: var(--text); border: 1px solid var(--border); padding: 6px 10px; border-radius: 6px; font-size: 0.82rem; font-family: inherit; width: 92px; }
         .search-input { background: var(--card-alt); color: var(--text); border: 1px solid var(--border); padding: 6px 10px; border-radius: 6px; font-size: 0.82rem; font-family: inherit; min-width: 210px; }
         table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.82rem; }
         th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); }
@@ -747,26 +752,52 @@ STATUS_HTML = """<!DOCTYPE html>
             </div>
         </div>
 
+        <div id="alert-banner" class="alert-banner"></div>
+
+        <div class="card">
+            <h3>Threshold Alerts &amp; Live Trends (Feature 5)</h3>
+            <div class="threshold-row">
+                <label class="threshold-item">RAM % ≥ <input type="number" id="th-ram" class="input-sm" value="85" min="1" max="100" oninput="refreshAlertsAndTrends()"></label>
+                <label class="threshold-item">Disk % ≥ <input type="number" id="th-disk" class="input-sm" value="90" min="1" max="100" oninput="refreshAlertsAndTrends()"></label>
+                <label class="threshold-item">1m Load ≥ <input type="number" id="th-load" class="input-sm" value="4" min="0.1" step="0.5" oninput="refreshAlertsAndTrends()"></label>
+                <label class="threshold-item">Temp °C ≥ <input type="number" id="th-temp" class="input-sm" value="80" min="1" max="130" oninput="refreshAlertsAndTrends()"></label>
+            </div>
+            <div class="info-grid">
+                <div class="sub-card">
+                    <div class="sub" style="margin-top:0;">RAM % Trend</div>
+                    <svg id="spark-ram" class="sparkline" viewBox="0 0 240 34" preserveAspectRatio="none"></svg>
+                </div>
+                <div class="sub-card">
+                    <div class="sub" style="margin-top:0;">1m Load Trend</div>
+                    <svg id="spark-load" class="sparkline" viewBox="0 0 240 34" preserveAspectRatio="none"></svg>
+                </div>
+                <div class="sub-card">
+                    <div class="sub" style="margin-top:0;">Peak Temp (°C) Trend</div>
+                    <svg id="spark-temp" class="sparkline" viewBox="0 0 240 34" preserveAspectRatio="none"></svg>
+                </div>
+            </div>
+        </div>
+
         <div class="card">
             <h3>Server &amp; OS Information</h3>
             <div id="server-info-grid" class="info-grid">Loading server details...</div>
         </div>
 
         <div class="grid">
-            <div class="card">
+            <div class="card" id="ram-card">
                 <h3>RAM &amp; Swap</h3>
                 <div id="ram-val" class="value">-- MB</div>
                 <div class="bar-bg"><div id="ram-bar" class="bar-fill"></div></div>
                 <div id="ram-sub" class="sub">-- MB free</div>
             </div>
 
-            <div class="card">
+            <div class="card" id="load-card">
                 <h3>Load Average &amp; Network</h3>
                 <div id="cpu-val" class="value">0.00</div>
                 <div id="net-speed" class="sub">Network: --</div>
             </div>
 
-            <div class="card">
+            <div class="card" id="disk-card">
                 <h3>Root Disk (/) &amp; I/O</h3>
                 <div id="disk-val" class="value">-- GB</div>
                 <div class="bar-bg"><div id="disk-bar" class="bar-fill"></div></div>
@@ -793,7 +824,7 @@ STATUS_HTML = """<!DOCTYPE html>
             </table>
         </div>
 
-        <div class="card">
+        <div class="card" id="thermal-card">
             <h3>Thermal &amp; Power Sensors</h3>
             <div id="thermal-power-container" class="info-grid">Checking thermal &amp; power sensors...</div>
         </div>
@@ -852,6 +883,9 @@ STATUS_HTML = """<!DOCTYPE html>
     <script>
         let isPaused = false;
         let latestProcesses = [];
+        let latestMetrics = null;
+        const MAX_SAMPLES = 30;
+        const history = { ram: [], load: [], temp: [] };
 
         function escapeHtml(str) {
             return String(str ?? '')
@@ -870,6 +904,74 @@ STATUS_HTML = """<!DOCTYPE html>
             document.getElementById('pause-btn').innerText = isPaused ? '▶ Resume' : '⏸ Pause';
             document.getElementById('poll-mode').innerText = isPaused ? 'Paused' : '2s';
             if (!isPaused) updateDashboard();
+        }
+
+        function pushSample(arr, val) {
+            if (typeof val !== 'number' || !Number.isFinite(val)) return;
+            arr.push(val);
+            if (arr.length > MAX_SAMPLES) arr.shift();
+        }
+
+        function renderSparkline(svgId, series, fixedMax) {
+            const svg = document.getElementById(svgId);
+            if (!svg) return;
+            if (!series || series.length < 2) {
+                svg.innerHTML = '<text x="4" y="20" fill="#94a3b8" font-size="10">Collecting samples...</text>';
+                return;
+            }
+            const width = 240;
+            const height = 34;
+            const pad = 3;
+            const minVal = 0;
+            const maxVal = fixedMax || Math.max(...series, 1);
+            const span = Math.max(maxVal - minVal, 0.001);
+
+            const points = series.map((v, idx) => {
+                const x = (idx / (series.length - 1)) * (width - pad * 2) + pad;
+                const clamped = Math.min(maxVal, Math.max(minVal, v));
+                const y = height - pad - ((clamped - minVal) / span) * (height - pad * 2);
+                return `${x.toFixed(1)},${y.toFixed(1)}`;
+            }).join(' ');
+
+            svg.innerHTML = `<polyline fill="none" stroke="#38bdf8" stroke-width="2" points="${points}" />`;
+        }
+
+        function refreshAlertsAndTrends() {
+            renderSparkline('spark-ram', history.ram, 100);
+            renderSparkline('spark-load', history.load, null);
+            renderSparkline('spark-temp', history.temp, null);
+
+            if (!latestMetrics) return;
+            const thRam = parseFloat(document.getElementById('th-ram').value) || 85;
+            const thDisk = parseFloat(document.getElementById('th-disk').value) || 90;
+            const thLoad = parseFloat(document.getElementById('th-load').value) || 4;
+            const thTemp = parseFloat(document.getElementById('th-temp').value) || 80;
+
+            const ramBreach = Number(latestMetrics.ram_pct) >= thRam;
+            const diskBreach = Number(latestMetrics.disk_pct) >= thDisk;
+            const loadBreach = Number(latestMetrics.load1) >= thLoad;
+            const maxTemp = latestMetrics.thermal_power?.max_temp_c;
+            const tempBreach = (maxTemp !== null && maxTemp !== undefined) && Number(maxTemp) >= thTemp;
+
+            document.getElementById('ram-card').classList.toggle('alert-card', ramBreach);
+            document.getElementById('disk-card').classList.toggle('alert-card', diskBreach);
+            document.getElementById('load-card').classList.toggle('alert-card', loadBreach);
+            document.getElementById('thermal-card').classList.toggle('alert-card', tempBreach);
+
+            const messages = [];
+            if (ramBreach) messages.push(`RAM ${latestMetrics.ram_pct}% ≥ ${thRam}%`);
+            if (diskBreach) messages.push(`Root Disk ${latestMetrics.disk_pct}% ≥ ${thDisk}%`);
+            if (loadBreach) messages.push(`1m Load ${latestMetrics.load1} ≥ ${thLoad}`);
+            if (tempBreach) messages.push(`Temp ${maxTemp}°C ≥ ${thTemp}°C`);
+
+            const banner = document.getElementById('alert-banner');
+            if (messages.length) {
+                banner.style.display = 'block';
+                banner.innerHTML = `<span class="warn-text">⚠ Threshold Alert:</span> ${escapeHtml(messages.join(' | '))}`;
+            } else {
+                banner.style.display = 'none';
+                banner.innerHTML = '';
+            }
         }
 
         async function runStressTest() {
@@ -1051,6 +1153,7 @@ STATUS_HTML = """<!DOCTYPE html>
             try {
                 const res = await fetch('/api/stats');
                 const data = await res.json();
+                latestMetrics = data;
 
                 document.getElementById('host-title').innerText = `${data.hostname} — Server Telemetry`;
                 document.getElementById('script-loc').innerText = `Script: ${data.path}`;
@@ -1096,6 +1199,13 @@ STATUS_HTML = """<!DOCTYPE html>
                 document.getElementById('home-sub').innerText = `${data.home_free_gb} GB available`;
 
                 document.getElementById('time').innerText = data.timestamp;
+
+                pushSample(history.ram, Number(data.ram_pct));
+                pushSample(history.load, Number(data.load1));
+                if (data.thermal_power?.max_temp_c !== null && data.thermal_power?.max_temp_c !== undefined) {
+                    pushSample(history.temp, Number(data.thermal_power.max_temp_c));
+                }
+                refreshAlertsAndTrends();
 
                 renderGpu(data.gpu);
 
