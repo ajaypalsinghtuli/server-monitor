@@ -1,8 +1,11 @@
+import hashlib
+import hmac
 import http.server
 import json
 import multiprocessing
 import os
 import platform
+import secrets
 import shutil
 import socket
 import socketserver
@@ -16,6 +19,15 @@ PORT = int(os.environ.get("PORT", "5001"))
 SCRIPT_PATH = os.path.abspath(__file__)
 SECTOR_BYTES = 512
 
+ADMIN_USER = os.environ.get("ADMIN_USER", "admin")
+ADMIN_PASSWORD = os.environ.get("ADMIN_PASSWORD", "")
+ADMIN_PASSWORD_HASH = os.environ.get("ADMIN_PASSWORD_HASH", "")
+API_KEY = os.environ.get("API_KEY", "")
+SESSION_SECRET = os.environ.get("SESSION_SECRET") or secrets.token_hex(32)
+SESSION_TTL_SEC = int(os.environ.get("SESSION_TTL_SEC", "28800"))  # 8 hours
+MAX_LOGIN_ATTEMPTS = int(os.environ.get("MAX_LOGIN_ATTEMPTS", "5"))
+LOCKOUT_SEC = int(os.environ.get("LOCKOUT_SEC", "300"))
+
 try:
     PAGE_SIZE = os.sysconf("SC_PAGE_SIZE")
 except (ValueError, AttributeError, OSError):
@@ -27,10 +39,133 @@ last_net_stats = {"rx": 0, "tx": 0, "time": 0.0}
 last_net_ifaces = {}
 last_disk_io = {"read_sectors": 0, "write_sectors": 0, "time": 0.0}
 
+auth_lock = threading.Lock()
+active_sessions = {}  # token -> {"user": str, "expires": float}
+login_failures = {}  # client_ip -> {"count": int, "locked_until": float}
+
 stress_lock = threading.Lock()
 stress_processes = []
 stress_end_time = 0.0
 SERVER_START_TIME = time.monotonic()
+
+
+def make_password_hash(password: str, salt: str | None = None) -> str:
+    salt_val = salt or secrets.token_hex(16)
+    digest = hashlib.pbkdf2_hmac("sha256", password.encode("utf-8"), salt_val.encode("utf-8"), 200_000).hex()
+    return f"pbkdf2_sha256${salt_val}${digest}"
+
+
+def _verify_password(provided_password: str) -> bool:
+    if not provided_password:
+        return False
+
+    if ADMIN_PASSWORD_HASH:
+        parts = ADMIN_PASSWORD_HASH.split("$")
+        if len(parts) == 3 and parts[0] == "pbkdf2_sha256":
+            _, salt_val, expected_hex = parts
+            actual_hex = hashlib.pbkdf2_hmac(
+                "sha256",
+                provided_password.encode("utf-8"),
+                salt_val.encode("utf-8"),
+                200_000,
+            ).hex()
+            return hmac.compare_digest(actual_hex, expected_hex)
+        return hmac.compare_digest(provided_password, ADMIN_PASSWORD_HASH)
+
+    if ADMIN_PASSWORD:
+        return hmac.compare_digest(provided_password, ADMIN_PASSWORD)
+
+    # Fail closed if no admin password is configured in the environment.
+    return False
+
+
+def _is_auth_configured() -> bool:
+    return bool(ADMIN_PASSWORD or ADMIN_PASSWORD_HASH or API_KEY)
+
+
+def _check_rate_limit(client_ip: str) -> tuple[bool, int]:
+    now = time.monotonic()
+    with auth_lock:
+        rec = login_failures.get(client_ip)
+        if not rec:
+            return True, 0
+        if rec["locked_until"] > now:
+            return False, int(rec["locked_until"] - now)
+        if rec["locked_until"] > 0 and rec["locked_until"] <= now:
+            login_failures.pop(client_ip, None)
+        return True, 0
+
+
+def _record_login_failure(client_ip: str) -> None:
+    now = time.monotonic()
+    with auth_lock:
+        rec = login_failures.get(client_ip, {"count": 0, "locked_until": 0.0})
+        rec["count"] += 1
+        if rec["count"] >= MAX_LOGIN_ATTEMPTS:
+            rec["locked_until"] = now + LOCKOUT_SEC
+            rec["count"] = 0
+        login_failures[client_ip] = rec
+
+
+def _clear_login_failures(client_ip: str) -> None:
+    with auth_lock:
+        login_failures.pop(client_ip, None)
+
+
+def _create_session(username: str) -> str:
+    token = secrets.token_urlsafe(32)
+    sig = hmac.new(SESSION_SECRET.encode("utf-8"), token.encode("utf-8"), hashlib.sha256).hexdigest()
+    signed_token = f"{token}.{sig}"
+    with auth_lock:
+        now = time.monotonic()
+        expired = [k for k, v in active_sessions.items() if v["expires"] <= now]
+        for k in expired:
+            active_sessions.pop(k, None)
+        active_sessions[signed_token] = {
+            "user": username,
+            "expires": now + SESSION_TTL_SEC,
+        }
+    return signed_token
+
+
+def _validate_session(signed_token: str | None) -> str | None:
+    if not signed_token or "." not in signed_token:
+        return None
+    token, sig = signed_token.rsplit(".", 1)
+    expected_sig = hmac.new(SESSION_SECRET.encode("utf-8"), token.encode("utf-8"), hashlib.sha256).hexdigest()
+    if not hmac.compare_digest(sig, expected_sig):
+        return None
+
+    now = time.monotonic()
+    with auth_lock:
+        rec = active_sessions.get(signed_token)
+        if not rec:
+            return None
+        if rec["expires"] <= now:
+            active_sessions.pop(signed_token, None)
+            return None
+        return rec["user"]
+
+
+def _extract_bearer_or_api_key(headers) -> str:
+    auth_header = headers.get("Authorization", "")
+    if auth_header.lower().startswith("bearer "):
+        return auth_header[7:].strip()
+    api_key_header = headers.get("X-API-Key", "")
+    if api_key_header:
+        return api_key_header.strip()
+    return ""
+
+
+def _parse_cookies(cookie_header: str) -> dict[str, str]:
+    cookies = {}
+    if not cookie_header:
+        return cookies
+    for chunk in cookie_header.split(";"):
+        if "=" in chunk:
+            k, v = chunk.split("=", 1)
+            cookies[k.strip()] = v.strip()
+    return cookies
 
 
 def get_ip_address():
@@ -687,6 +822,44 @@ def get_sys_metrics():
     }
 
 
+LOGIN_HTML = """<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Admin Sign In — Server Telemetry</title>
+    <style>
+        :root { --bg: #0b1120; --card: #111827; --card-alt: #1e293b; --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8; --border: #1f2937; --warn: #f87171; }
+        * { box-sizing: border-box; }
+        body { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; background: var(--bg); color: var(--text); margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
+        .box { width: 100%; max-width: 400px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 24px; }
+        h1 { color: var(--accent); margin: 0 0 8px 0; font-size: 1.25rem; }
+        .sub { color: var(--muted); font-size: 0.8rem; margin-bottom: 18px; line-height: 1.4; }
+        label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 6px; text-transform: uppercase; }
+        input { width: 100%; background: var(--card-alt); color: var(--text); border: 1px solid var(--border); padding: 10px 12px; border-radius: 6px; font-size: 0.9rem; font-family: inherit; margin-bottom: 14px; }
+        button { width: 100%; background: #0284c7; color: #ffffff; border: none; padding: 10px 14px; border-radius: 6px; font-size: 0.9rem; font-family: inherit; cursor: pointer; }
+        button:hover { background: #0369a1; }
+        .err { background: rgba(248, 113, 113, 0.14); border: 1px solid var(--warn); color: var(--warn); padding: 10px 12px; border-radius: 6px; font-size: 0.8rem; margin-bottom: 14px; }
+    </style>
+</head>
+<body>
+    <div class="box">
+        <h1>Admin Sign In</h1>
+        <div class="sub">Sign in with your configured admin account to access telemetry and controls.</div>
+        __ERROR_BLOCK__
+        <form method="POST" action="/login">
+            <label for="username">Admin Username</label>
+            <input id="username" name="username" type="text" autocomplete="username" required>
+            <label for="password">Admin Password</label>
+            <input id="password" name="password" type="password" autocomplete="current-password" required>
+            <button type="submit">Sign In</button>
+        </form>
+    </div>
+</body>
+</html>
+"""
+
+
 STATUS_HTML = """<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -749,13 +922,14 @@ STATUS_HTML = """<!DOCTYPE html>
             <div>
                 <button class="btn" id="pause-btn" onclick="togglePause()">⏸ Pause</button>
                 <button class="btn" onclick="toggleTheme()">🌓 Theme</button>
+                <button class="btn" onclick="logoutAdmin()">Sign Out</button>
             </div>
         </div>
 
         <div id="alert-banner" class="alert-banner"></div>
 
         <div class="card">
-            <h3>Threshold Alerts &amp; Live Trends (Feature 5)</h3>
+            <h3>Threshold Alerts &amp; Live Trends</h3>
             <div class="threshold-row">
                 <label class="threshold-item">RAM % ≥ <input type="number" id="th-ram" class="input-sm" value="85" min="1" max="100" oninput="refreshAlertsAndTrends()"></label>
                 <label class="threshold-item">Disk % ≥ <input type="number" id="th-disk" class="input-sm" value="90" min="1" max="100" oninput="refreshAlertsAndTrends()"></label>
@@ -906,6 +1080,13 @@ STATUS_HTML = """<!DOCTYPE html>
             if (!isPaused) updateDashboard();
         }
 
+        async function logoutAdmin() {
+            try {
+                await fetch('/api/logout', { method: 'POST' });
+            } catch (err) {}
+            window.location.href = '/login';
+        }
+
         function pushSample(arr, val) {
             if (typeof val !== 'number' || !Number.isFinite(val)) return;
             arr.push(val);
@@ -982,6 +1163,10 @@ STATUS_HTML = """<!DOCTYPE html>
 
             try {
                 const res = await fetch('/api/stress?' + params.toString());
+                if (res.status === 401) {
+                    window.location.href = '/login';
+                    return;
+                }
                 const data = await res.json();
                 alert(data.message);
                 updateDashboard();
@@ -993,6 +1178,10 @@ STATUS_HTML = """<!DOCTYPE html>
         async function stopStressTest() {
             try {
                 const res = await fetch('/api/stress/stop');
+                if (res.status === 401) {
+                    window.location.href = '/login';
+                    return;
+                }
                 const data = await res.json();
                 alert(data.message);
                 updateDashboard();
@@ -1152,6 +1341,10 @@ STATUS_HTML = """<!DOCTYPE html>
             if (isPaused) return;
             try {
                 const res = await fetch('/api/stats');
+                if (res.status === 401) {
+                    window.location.href = '/login';
+                    return;
+                }
                 const data = await res.json();
                 latestMetrics = data;
 
@@ -1247,21 +1440,61 @@ class ThreadingServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
 
 
 class ServerHandler(http.server.BaseHTTPRequestHandler):
-    def _send_json(self, payload, status_code=200):
+    def _client_ip(self) -> str:
+        forwarded = self.headers.get("X-Forwarded-For", "")
+        if forwarded:
+            return forwarded.split(",")[0].strip()
+        return self.client_address[0] if self.client_address else "unknown"
+
+    def _is_authenticated(self) -> bool:
+        if not _is_auth_configured():
+            return False
+
+        cookies = _parse_cookies(self.headers.get("Cookie", ""))
+        session_user = _validate_session(cookies.get("telemetry_session"))
+        if session_user:
+            return True
+
+        provided_key = _extract_bearer_or_api_key(self.headers)
+        if provided_key and API_KEY:
+            return hmac.compare_digest(provided_key, API_KEY)
+
+        return False
+
+    def _send_json(self, payload, status_code=200, extra_headers=None):
         body = json.dumps(payload).encode("utf-8")
         self.send_response(status_code)
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
 
-    def _send_html(self, html_str, status_code=200):
+    def _send_html(self, html_str, status_code=200, extra_headers=None):
         body = html_str.encode("utf-8")
         self.send_response(status_code)
         self.send_header("Content-Type", "text/html; charset=utf-8")
         self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        if extra_headers:
+            for k, v in extra_headers.items():
+                self.send_header(k, v)
         self.end_headers()
         self.wfile.write(body)
+
+    def _render_login(self, error_msg: str = "", status_code: int = 200):
+        err_html = ""
+        if error_msg:
+            safe_err = (
+                error_msg.replace("&", "&amp;")
+                .replace("<", "&lt;")
+                .replace(">", "&gt;")
+            )
+            err_html = f'<div class="err">{safe_err}</div>'
+        self._send_html(LOGIN_HTML.replace("__ERROR_BLOCK__", err_html), status_code=status_code)
 
     def do_GET(self):
         parsed = urlparse(self.path)
@@ -1270,7 +1503,28 @@ class ServerHandler(http.server.BaseHTTPRequestHandler):
 
         if route == "/healthz":
             self._send_json(get_health_status())
-        elif route == "/api/stats":
+            return
+
+        if route == "/login":
+            if not _is_auth_configured():
+                self._render_login(
+                    "Set ADMIN_PASSWORD (or ADMIN_PASSWORD_HASH) or API_KEY in the environment before starting.",
+                    status_code=503,
+                )
+                return
+            self._render_login()
+            return
+
+        if not self._is_authenticated():
+            if route.startswith("/api/"):
+                self._send_json({"error": "Authentication required."}, status_code=401)
+            else:
+                self.send_response(302)
+                self.send_header("Location", "/login")
+                self.end_headers()
+            return
+
+        if route == "/api/stats":
             self._send_json(get_sys_metrics())
         elif route == "/api/stress/stop":
             self._send_json(stop_cpu_stress())
@@ -1286,11 +1540,76 @@ class ServerHandler(http.server.BaseHTTPRequestHandler):
         else:
             self._send_html(STATUS_HTML)
 
+    def do_POST(self):
+        parsed = urlparse(self.path)
+        route = parsed.path
+        length = int(self.headers.get("Content-Length", "0") or "0")
+        raw_body = self.rfile.read(min(length, 65536)).decode("utf-8", errors="replace")
+
+        if route == "/login":
+            client_ip = self._client_ip()
+            allowed, wait_sec = _check_rate_limit(client_ip)
+            if not allowed:
+                self._render_login(f"Too many failed attempts. Try again in {wait_sec}s.", status_code=429)
+                return
+
+            if not _is_auth_configured():
+                self._render_login("Admin authentication is not configured.", status_code=503)
+                return
+
+            content_type = self.headers.get("Content-Type", "")
+            username = ""
+            password = ""
+            if "application/json" in content_type:
+                try:
+                    data = json.loads(raw_body)
+                    username = str(data.get("username", ""))
+                    password = str(data.get("password", ""))
+                except Exception:
+                    pass
+            else:
+                form = parse_qs(raw_body)
+                username = form.get("username", [""])[0]
+                password = form.get("password", [""])[0]
+
+            if hmac.compare_digest(username, ADMIN_USER) and _verify_password(password):
+                _clear_login_failures(client_ip)
+                session_cookie = _create_session(ADMIN_USER)
+                self.send_response(302)
+                self.send_header("Location", "/")
+                self.send_header(
+                    "Set-Cookie",
+                    f"telemetry_session={session_cookie}; HttpOnly; SameSite=Lax; Path=/; Max-Age={SESSION_TTL_SEC}",
+                )
+                self.end_headers()
+            else:
+                _record_login_failure(client_ip)
+                self._render_login("Invalid admin username or password.", status_code=401)
+            return
+
+        if route == "/api/logout":
+            cookies = _parse_cookies(self.headers.get("Cookie", ""))
+            sess = cookies.get("telemetry_session")
+            if sess:
+                with auth_lock:
+                    active_sessions.pop(sess, None)
+            self._send_json(
+                {"status": "logged_out"},
+                status_code=200,
+                extra_headers={"Set-Cookie": "telemetry_session=; HttpOnly; SameSite=Lax; Path=/; Max-Age=0"},
+            )
+            return
+
+        self._send_json({"error": "Not found."}, status_code=404)
+
     def log_message(self, format, *args):
         pass
 
 
 def main():
+    if not _is_auth_configured():
+        print("[!] WARNING: No ADMIN_PASSWORD, ADMIN_PASSWORD_HASH, or API_KEY set in environment.")
+        print("[!] Dashboard and /api/* routes will reject requests until credentials are provided.")
     with ThreadingServer(("", PORT), ServerHandler) as httpd:
         print(f"[*] Dashboard running on http://0.0.0.0:{PORT} (local: http://localhost:{PORT})")
         try:
