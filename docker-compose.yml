@@ -2,10 +2,13 @@ services:
   server-monitor:
     build: .
     container_name: server-monitor
+    init: true
     restart: unless-stopped
     ports:
       - "${PORT:-5001}:${PORT:-5001}"
     environment:
       - PORT=${PORT:-5001}
-    volumes:
-      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ADMIN_USER=${ADMIN_USER:-admin}
+      - ADMIN_PASSWORD=${ADMIN_PASSWORD}
+      - API_KEY=${API_KEY}
+      - SESSION_SECRET=${SESSION_SECRET}
