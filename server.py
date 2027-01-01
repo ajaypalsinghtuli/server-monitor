@@ -822,243 +822,1421 @@ def get_sys_metrics():
     }
 
 
-LOGIN_HTML = """<!DOCTYPE html>
+LOGIN_HTML = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Admin Sign In — Server Telemetry</title>
+    <title>Sign In — Server Telemetry</title>
+    <script>
+        (function () {
+            try {
+                if (localStorage.getItem('telemetry-theme') === 'light') {
+                    document.documentElement.classList.add('light-mode');
+                }
+            } catch (e) {}
+        })();
+    </script>
     <style>
-        :root { --bg: #0b1120; --card: #111827; --card-alt: #1e293b; --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8; --border: #1f2937; --warn: #f87171; }
-        * { box-sizing: border-box; }
-        body { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; background: var(--bg); color: var(--text); margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center; padding: 20px; }
-        .box { width: 100%; max-width: 400px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 24px; }
-        h1 { color: var(--accent); margin: 0 0 8px 0; font-size: 1.25rem; }
-        .sub { color: var(--muted); font-size: 0.8rem; margin-bottom: 18px; line-height: 1.4; }
-        label { display: block; font-size: 0.78rem; color: var(--muted); margin-bottom: 6px; text-transform: uppercase; }
-        input { width: 100%; background: var(--card-alt); color: var(--text); border: 1px solid var(--border); padding: 10px 12px; border-radius: 6px; font-size: 0.9rem; font-family: inherit; margin-bottom: 14px; }
-        button { width: 100%; background: #0284c7; color: #ffffff; border: none; padding: 10px 14px; border-radius: 6px; font-size: 0.9rem; font-family: inherit; cursor: pointer; }
-        button:hover { background: #0369a1; }
-        .err { background: rgba(248, 113, 113, 0.14); border: 1px solid var(--warn); color: var(--warn); padding: 10px 12px; border-radius: 6px; font-size: 0.8rem; margin-bottom: 14px; }
+        :root {
+            --bg: #090d16;
+            --surface: #0f1623;
+            --surface-raised: #151d2e;
+            --text: #f1f5f9;
+            --text-secondary: #94a3b8;
+            --text-muted: #64748b;
+            --accent: #38bdf8;
+            --accent-hover: #0ea5e9;
+            --accent-soft: rgba(56, 189, 248, 0.14);
+            --border: rgba(148, 163, 184, 0.14);
+            --border-strong: rgba(148, 163, 184, 0.28);
+            --danger: #f87171;
+            --danger-soft: rgba(248, 113, 113, 0.12);
+            --danger-border: rgba(248, 113, 113, 0.35);
+            --shadow: 0 24px 64px -16px rgba(0, 0, 0, 0.65);
+            --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+        }
+        .light-mode {
+            --bg: #f1f5f9;
+            --surface: #ffffff;
+            --surface-raised: #f8fafc;
+            --text: #0f172a;
+            --text-secondary: #475569;
+            --text-muted: #64748b;
+            --accent: #0284c7;
+            --accent-hover: #0369a1;
+            --accent-soft: rgba(2, 132, 199, 0.1);
+            --border: rgba(15, 23, 42, 0.1);
+            --border-strong: rgba(15, 23, 42, 0.2);
+            --danger: #dc2626;
+            --danger-soft: rgba(220, 38, 38, 0.08);
+            --danger-border: rgba(220, 38, 38, 0.3);
+            --shadow: 0 20px 50px -20px rgba(15, 23, 42, 0.18);
+        }
+        *, *::before, *::after { box-sizing: border-box; }
+        body {
+            font-family: var(--font-sans);
+            background-color: var(--bg);
+            background-image:
+                radial-gradient(600px circle at 20% 15%, var(--accent-soft), transparent 55%),
+                radial-gradient(500px circle at 85% 85%, rgba(52, 211, 153, 0.08), transparent 55%);
+            color: var(--text);
+            margin: 0;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            padding: 24px;
+            -webkit-font-smoothing: antialiased;
+        }
+        .card {
+            width: 100%;
+            max-width: 416px;
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: 16px;
+            padding: 32px;
+            box-shadow: var(--shadow);
+        }
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 20px;
+        }
+        .brand-icon {
+            width: 40px;
+            height: 40px;
+            border-radius: 10px;
+            background: linear-gradient(135deg, #0ea5e9, #2563eb);
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: #ffffff;
+            flex-shrink: 0;
+            box-shadow: 0 8px 20px -6px rgba(14, 165, 233, 0.55);
+        }
+        .brand-title {
+            font-size: 1.05rem;
+            font-weight: 700;
+            letter-spacing: -0.015em;
+            line-height: 1.2;
+        }
+        .brand-sub {
+            font-size: 0.78rem;
+            color: var(--text-muted);
+            margin-top: 2px;
+        }
+        h1 {
+            margin: 0 0 6px 0;
+            font-size: 1.35rem;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+        }
+        .sub {
+            color: var(--text-secondary);
+            font-size: 0.875rem;
+            line-height: 1.5;
+            margin: 0 0 24px 0;
+        }
+        .err {
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            background: var(--danger-soft);
+            border: 1px solid var(--danger-border);
+            color: var(--danger);
+            padding: 12px 14px;
+            border-radius: 10px;
+            font-size: 0.84rem;
+            line-height: 1.45;
+            margin-bottom: 20px;
+        }
+        .field { margin-bottom: 16px; }
+        label {
+            display: block;
+            font-size: 0.78rem;
+            font-weight: 600;
+            color: var(--text-secondary);
+            margin-bottom: 7px;
+            letter-spacing: 0.01em;
+        }
+        .input-wrap {
+            position: relative;
+            display: flex;
+            align-items: center;
+        }
+        input {
+            width: 100%;
+            background: var(--surface-raised);
+            color: var(--text);
+            border: 1px solid var(--border-strong);
+            padding: 11px 14px;
+            border-radius: 10px;
+            font-size: 0.925rem;
+            font-family: var(--font-sans);
+            outline: none;
+            transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+        }
+        input.has-toggle { padding-right: 42px; }
+        input:hover { border-color: var(--accent); }
+        input:focus {
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px var(--accent-soft);
+        }
+        .toggle-pw {
+            position: absolute;
+            right: 8px;
+            width: 30px;
+            height: 30px;
+            border-radius: 7px;
+            border: none;
+            background: transparent;
+            color: var(--text-muted);
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            padding: 0;
+            transition: color 0.15s ease, background 0.15s ease;
+        }
+        .toggle-pw:hover {
+            color: var(--text);
+            background: var(--accent-soft);
+        }
+        .submit-btn {
+            width: 100%;
+            margin-top: 8px;
+            background: linear-gradient(135deg, #0ea5e9, #0284c7);
+            color: #ffffff;
+            border: none;
+            padding: 12px 16px;
+            border-radius: 10px;
+            font-size: 0.925rem;
+            font-weight: 600;
+            font-family: var(--font-sans);
+            cursor: pointer;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 8px;
+            transition: transform 0.1s ease, filter 0.15s ease, box-shadow 0.15s ease;
+            box-shadow: 0 10px 24px -10px rgba(2, 132, 199, 0.7);
+        }
+        .submit-btn:hover:not(:disabled) { filter: brightness(1.08); }
+        .submit-btn:active:not(:disabled) { transform: translateY(1px); }
+        .submit-btn:disabled { opacity: 0.7; cursor: not-allowed; }
+        .meta {
+            margin-top: 20px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            font-size: 0.76rem;
+            color: var(--text-muted);
+            font-family: var(--font-mono);
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+        .spinner {
+            width: 15px;
+            height: 15px;
+            border: 2px solid rgba(255, 255, 255, 0.35);
+            border-top-color: #ffffff;
+            border-radius: 50%;
+            animation: spin 0.7s linear infinite;
+            display: none;
+        }
     </style>
 </head>
 <body>
-    <div class="box">
-        <h1>Admin Sign In</h1>
-        <div class="sub">Sign in with your configured admin account to access telemetry and controls.</div>
+    <main class="card">
+        <div class="brand">
+            <div class="brand-icon" aria-hidden="true">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+                </svg>
+            </div>
+            <div>
+                <div class="brand-title">Server Telemetry</div>
+                <div class="brand-sub">System Observability &amp; Control</div>
+            </div>
+        </div>
+
+        <h1>Sign in</h1>
+        <p class="sub">Enter your administrator credentials to view live host metrics and run diagnostics.</p>
+
         __ERROR_BLOCK__
-        <form method="POST" action="/login">
-            <label for="username">Admin Username</label>
-            <input id="username" name="username" type="text" autocomplete="username" required>
-            <label for="password">Admin Password</label>
-            <input id="password" name="password" type="password" autocomplete="current-password" required>
-            <button type="submit">Sign In</button>
+
+        <form method="POST" action="/login" id="login-form">
+            <div class="field">
+                <label for="username">Admin Username</label>
+                <input id="username" name="username" type="text" autocomplete="username" placeholder="admin" autofocus required>
+            </div>
+            <div class="field">
+                <label for="password">Admin Password</label>
+                <div class="input-wrap">
+                    <input id="password" name="password" type="password" class="has-toggle" autocomplete="current-password" placeholder="Enter password" required>
+                    <button type="button" class="toggle-pw" id="pw-toggle" aria-label="Show password" title="Show password">
+                        <svg id="eye-icon" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/>
+                            <circle cx="12" cy="12" r="3"/>
+                        </svg>
+                    </button>
+                </div>
+            </div>
+            <button type="submit" class="submit-btn" id="submit-btn">
+                <span class="spinner" id="btn-spinner" aria-hidden="true"></span>
+                <span id="btn-label">Sign in to Dashboard</span>
+            </button>
         </form>
+    </main>
+
+    <div class="meta">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect width="18" height="11" x="3" y="11" rx="2" ry="2"/>
+            <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
+        </svg>
+        <span>HttpOnly signed session • Rate-limited</span>
     </div>
+
+    <script>
+        (function () {
+            const pwInput = document.getElementById('password');
+            const toggle = document.getElementById('pw-toggle');
+            const icon = document.getElementById('eye-icon');
+            const form = document.getElementById('login-form');
+            const btn = document.getElementById('submit-btn');
+            const spinner = document.getElementById('btn-spinner');
+            const label = document.getElementById('btn-label');
+
+            toggle.addEventListener('click', function () {
+                const isHidden = pwInput.type === 'password';
+                pwInput.type = isHidden ? 'text' : 'password';
+                toggle.setAttribute('aria-label', isHidden ? 'Hide password' : 'Show password');
+                toggle.setAttribute('title', isHidden ? 'Hide password' : 'Show password');
+                icon.innerHTML = isHidden
+                    ? '<path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/><path d="M10.73 5.08A10.43 10.43 0 0 1 12 5c7 0 10 7 10 7a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 7 10 7a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" x2="22" y1="2" y2="22"/>'
+                    : '<path d="M2 12s3-7 10-7 10 7 10 7-3 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/>';
+            });
+
+            form.addEventListener('submit', function () {
+                btn.disabled = true;
+                spinner.style.display = 'inline-block';
+                label.textContent = 'Signing in...';
+            });
+        })();
+    </script>
 </body>
 </html>
 """
 
 
-STATUS_HTML = """<!DOCTYPE html>
+STATUS_HTML = r"""<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Linux Server Telemetry &amp; Stress Dashboard</title>
+    <script>
+        (function () {
+            try {
+                if (localStorage.getItem('telemetry-theme') === 'light') {
+                    document.documentElement.classList.add('light-mode');
+                }
+            } catch (e) {}
+        })();
+    </script>
     <style>
-        :root { --bg: #0b1120; --card: #111827; --card-alt: #1e293b; --text: #f8fafc; --muted: #94a3b8; --accent: #38bdf8; --border: #1f2937; --warn: #f87171; --ok: #4ade80; }
-        .light-mode { --bg: #f1f5f9; --card: #ffffff; --card-alt: #f8fafc; --text: #0f172a; --muted: #475569; --accent: #0284c7; --border: #cbd5e1; --warn: #dc2626; --ok: #16a34a; }
-        * { box-sizing: border-box; }
-        body { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; background: var(--bg); color: var(--text); margin: 0; padding: 20px; transition: background 0.2s, color 0.2s; }
-        .container { max-width: 1080px; margin: auto; }
-        .header-flex { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 14px; background: var(--card); border: 1px solid var(--border); border-radius: 10px; padding: 16px 18px; }
-        h1 { color: var(--accent); margin: 0; font-size: 1.35rem; }
-        .badge { background: var(--card-alt); color: var(--accent); border: 1px solid var(--border); font-size: 0.74rem; padding: 3px 8px; border-radius: 5px; margin-top: 8px; display: inline-block; word-break: break-all; }
-        .status-pill { font-size: 0.74rem; padding: 3px 8px; border-radius: 5px; border: 1px solid var(--border); background: var(--card-alt); margin-left: 6px; display: inline-block; }
-        .btn { background: var(--card-alt); color: var(--text); border: 1px solid var(--border); padding: 7px 12px; border-radius: 6px; cursor: pointer; font-size: 0.82rem; font-family: inherit; }
-        .btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+        :root {
+            --bg: #090d16;
+            --topbar-bg: rgba(9, 13, 22, 0.82);
+            --surface: #0f1623;
+            --surface-raised: #151d2e;
+            --surface-hover: #1b2538;
+            --text: #f1f5f9;
+            --text-secondary: #94a3b8;
+            --text-muted: #64748b;
+            --accent: #38bdf8;
+            --accent-strong: #0ea5e9;
+            --accent-soft: rgba(56, 189, 248, 0.14);
+            --border: rgba(148, 163, 184, 0.13);
+            --border-strong: rgba(148, 163, 184, 0.24);
+            --ok: #34d399;
+            --ok-soft: rgba(52, 211, 153, 0.13);
+            --warn: #fbbf24;
+            --warn-soft: rgba(251, 191, 36, 0.14);
+            --danger: #f87171;
+            --danger-soft: rgba(248, 113, 113, 0.13);
+            --danger-border: rgba(248, 113, 113, 0.42);
+            --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.25);
+            --shadow-md: 0 12px 32px -12px rgba(0, 0, 0, 0.55);
+            --radius: 14px;
+            --radius-sm: 9px;
+            --font-sans: ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+            --font-mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
+        }
+        .light-mode {
+            --bg: #f4f6fa;
+            --topbar-bg: rgba(244, 246, 250, 0.85);
+            --surface: #ffffff;
+            --surface-raised: #f8fafc;
+            --surface-hover: #eef2f7;
+            --text: #0f172a;
+            --text-secondary: #475569;
+            --text-muted: #64748b;
+            --accent: #0284c7;
+            --accent-strong: #0369a1;
+            --accent-soft: rgba(2, 132, 199, 0.1);
+            --border: rgba(15, 23, 42, 0.09);
+            --border-strong: rgba(15, 23, 42, 0.18);
+            --ok: #059669;
+            --ok-soft: rgba(5, 150, 105, 0.1);
+            --warn: #d97706;
+            --warn-soft: rgba(217, 119, 6, 0.11);
+            --danger: #dc2626;
+            --danger-soft: rgba(220, 38, 38, 0.09);
+            --danger-border: rgba(220, 38, 38, 0.35);
+            --shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.05);
+            --shadow-md: 0 10px 28px -12px rgba(15, 23, 42, 0.14);
+        }
+        *, *::before, *::after { box-sizing: border-box; }
+        html { scroll-behavior: smooth; }
+        body {
+            font-family: var(--font-sans);
+            background: var(--bg);
+            color: var(--text);
+            margin: 0;
+            min-height: 100vh;
+            -webkit-font-smoothing: antialiased;
+            transition: background 0.2s ease, color 0.2s ease;
+        }
+        .mono {
+            font-family: var(--font-mono);
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* Sticky Header */
+        .topbar {
+            position: sticky;
+            top: 0;
+            z-index: 40;
+            background: var(--topbar-bg);
+            backdrop-filter: blur(14px);
+            -webkit-backdrop-filter: blur(14px);
+            border-bottom: 1px solid var(--border);
+        }
+        .topbar-inner {
+            max-width: 1320px;
+            margin: 0 auto;
+            padding: 12px 24px;
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 14px;
+        }
+        .brand {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            min-width: 0;
+        }
+        .brand-mark {
+            width: 36px;
+            height: 36px;
+            border-radius: 10px;
+            background: linear-gradient(135deg, #0ea5e9, #2563eb);
+            color: #ffffff;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            box-shadow: 0 6px 18px -6px rgba(14, 165, 233, 0.6);
+        }
+        .brand-text { min-width: 0; }
+        .title-row {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            flex-wrap: wrap;
+        }
+        .host-title {
+            margin: 0;
+            font-size: 1.05rem;
+            font-weight: 700;
+            letter-spacing: -0.02em;
+            white-space: nowrap;
+        }
+        .host-sub {
+            font-size: 0.76rem;
+            color: var(--text-muted);
+            margin-top: 2px;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            max-width: 620px;
+        }
+        .pill {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            padding: 3px 9px;
+            border-radius: 999px;
+            font-size: 0.72rem;
+            font-weight: 600;
+            letter-spacing: 0.01em;
+            border: 1px solid transparent;
+            white-space: nowrap;
+        }
+        .pill-ok { background: var(--ok-soft); color: var(--ok); }
+        .pill-warn { background: var(--warn-soft); color: var(--warn); }
+        .pill-danger { background: var(--danger-soft); color: var(--danger); }
+        .pill-muted { background: var(--surface-raised); color: var(--text-secondary); border-color: var(--border); }
+        .pill-accent { background: var(--accent-soft); color: var(--accent); }
+        .dot {
+            width: 7px;
+            height: 7px;
+            border-radius: 50%;
+            background: currentColor;
+            flex-shrink: 0;
+        }
+        @keyframes pulse-ring {
+            0% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0.55); }
+            70% { box-shadow: 0 0 0 6px rgba(52, 211, 153, 0); }
+            100% { box-shadow: 0 0 0 0 rgba(52, 211, 153, 0); }
+        }
+        .dot-live { animation: pulse-ring 2s infinite; }
+
+        .topbar-actions {
+            display: flex;
+            align-items: center;
+            gap: 8px;
+            flex-wrap: wrap;
+        }
+        .btn, .select-ctrl {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            gap: 6px;
+            height: 34px;
+            padding: 0 12px;
+            border-radius: var(--radius-sm);
+            border: 1px solid var(--border-strong);
+            background: var(--surface);
+            color: var(--text);
+            font-family: var(--font-sans);
+            font-size: 0.8rem;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease, opacity 0.15s ease;
+            white-space: nowrap;
+        }
+        .select-ctrl { padding: 0 10px; }
+        .btn:hover:not(:disabled), .select-ctrl:hover {
+            background: var(--surface-hover);
+            border-color: var(--accent);
+        }
+        .btn:focus-visible, .select-ctrl:focus-visible, input:focus-visible {
+            outline: none;
+            border-color: var(--accent);
+            box-shadow: 0 0 0 3px var(--accent-soft);
+        }
         .btn:disabled { opacity: 0.45; cursor: not-allowed; }
-        .btn-action { background: #0284c7; color: #ffffff; border-color: #0284c7; }
-        .btn-action:hover:not(:disabled) { background: #0369a1; color: #ffffff; }
-        .btn-stop { background: #b91c1c; color: #ffffff; border-color: #b91c1c; }
-        .btn-stop:hover:not(:disabled) { background: #991b1b; color: #ffffff; }
-        .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 14px; margin-top: 16px; }
-        .card { background: var(--card); padding: 16px; border-radius: 10px; border: 1px solid var(--border); margin-top: 16px; }
-        .card.alert-card { border-color: var(--warn); box-shadow: 0 0 0 1px var(--warn); }
-        .grid .card { margin-top: 0; }
-        .card h3 { margin: 0 0 10px 0; color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; }
-        .value { font-size: 1.2rem; font-weight: bold; }
-        .sub { font-size: 0.78rem; color: var(--muted); margin-top: 6px; line-height: 1.45; }
-        .warn-text { color: var(--warn); font-weight: bold; }
-        .ok-text { color: var(--ok); font-weight: bold; }
-        .bar-bg { background: var(--card-alt); height: 8px; border-radius: 4px; overflow: hidden; margin-top: 8px; }
-        .bar-fill { background: var(--accent); height: 100%; width: 0%; transition: width 0.35s ease; }
-        .sparkline { width: 100%; height: 34px; margin-top: 8px; display: block; }
-        .alert-banner { margin-top: 16px; padding: 12px 14px; border-radius: 8px; border: 1px solid var(--warn); background: rgba(248, 113, 113, 0.12); font-size: 0.82rem; display: none; }
-        .threshold-row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; margin-top: 10px; font-size: 0.8rem; }
-        .threshold-item { display: flex; align-items: center; gap: 6px; background: var(--card-alt); padding: 6px 10px; border-radius: 6px; border: 1px solid var(--border); }
-        .cpu-grid, .gpu-grid, .info-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 10px; margin-top: 10px; }
-        .sub-card { font-size: 0.8rem; background: var(--card-alt); padding: 10px; border-radius: 7px; border: 1px solid var(--border); }
-        .toolbar { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
-        .controls-inline { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
-        .input-sm { background: var(--card-alt); color: var(--text); border: 1px solid var(--border); padding: 6px 10px; border-radius: 6px; font-size: 0.82rem; font-family: inherit; width: 92px; }
-        .search-input { background: var(--card-alt); color: var(--text); border: 1px solid var(--border); padding: 6px 10px; border-radius: 6px; font-size: 0.82rem; font-family: inherit; min-width: 210px; }
-        table { width: 100%; border-collapse: collapse; margin-top: 10px; font-size: 0.82rem; }
-        th, td { text-align: left; padding: 9px 8px; border-bottom: 1px solid var(--border); }
-        th { color: var(--accent); font-size: 0.76rem; text-transform: uppercase; }
-        .footer { margin-top: 22px; text-align: center; font-size: 0.78rem; color: var(--muted); }
+        .btn-icon { width: 34px; padding: 0; }
+        .btn-primary {
+            background: var(--accent-strong);
+            border-color: var(--accent-strong);
+            color: #ffffff;
+        }
+        .btn-primary:hover:not(:disabled) {
+            background: #0284c7;
+            border-color: #0284c7;
+            color: #ffffff;
+        }
+        .btn-danger {
+            background: #dc2626;
+            border-color: #dc2626;
+            color: #ffffff;
+        }
+        .btn-danger:hover:not(:disabled) {
+            background: #b91c1c;
+            border-color: #b91c1c;
+            color: #ffffff;
+        }
+
+        /* Layout Container */
+        .container {
+            max-width: 1320px;
+            margin: 0 auto;
+            padding: 20px 24px 48px;
+            display: flex;
+            flex-direction: column;
+            gap: 18px;
+        }
+
+        /* Alert Banner */
+        .alert-banner {
+            display: none;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+            padding: 12px 16px;
+            border-radius: var(--radius);
+            background: var(--danger-soft);
+            border: 1px solid var(--danger-border);
+            color: var(--danger);
+            font-size: 0.84rem;
+        }
+        .alert-banner.visible { display: flex; }
+        .alert-banner strong { font-weight: 700; display: inline-flex; align-items: center; gap: 6px; }
+        .alert-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+        .alert-chip {
+            padding: 2px 9px;
+            border-radius: 999px;
+            background: rgba(248, 113, 113, 0.16);
+            font-family: var(--font-mono);
+            font-size: 0.76rem;
+            font-weight: 600;
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* Cards */
+        .card {
+            background: var(--surface);
+            border: 1px solid var(--border);
+            border-radius: var(--radius);
+            padding: 18px 20px;
+            box-shadow: var(--shadow-sm);
+            transition: border-color 0.2s ease, box-shadow 0.2s ease;
+        }
+        .card.alert-card {
+            border-color: var(--danger-border);
+            box-shadow: 0 0 0 1px var(--danger-border), var(--shadow-sm);
+        }
+        .card-header {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            margin-bottom: 14px;
+        }
+        .card-title {
+            margin: 0;
+            font-size: 0.82rem;
+            font-weight: 600;
+            text-transform: uppercase;
+            letter-spacing: 0.055em;
+            color: var(--text-secondary);
+            display: inline-flex;
+            align-items: center;
+            gap: 8px;
+        }
+        .card-title svg { color: var(--accent); flex-shrink: 0; }
+
+        /* KPI Grid */
+        .kpi-grid {
+            display: grid;
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+            gap: 14px;
+        }
+        .kpi-card {
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            gap: 10px;
+        }
+        .kpi-top {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .kpi-label {
+            font-size: 0.78rem;
+            font-weight: 600;
+            color: var(--text-secondary);
+            letter-spacing: 0.02em;
+        }
+        .kpi-icon {
+            width: 30px;
+            height: 30px;
+            border-radius: 8px;
+            background: var(--accent-soft);
+            color: var(--accent);
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+        }
+        .kpi-value {
+            font-size: 1.55rem;
+            font-weight: 700;
+            letter-spacing: -0.025em;
+            line-height: 1.15;
+            font-family: var(--font-mono);
+            font-variant-numeric: tabular-nums;
+        }
+        .kpi-sub {
+            font-size: 0.78rem;
+            color: var(--text-muted);
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+        }
+        .progress {
+            width: 100%;
+            height: 7px;
+            border-radius: 999px;
+            background: var(--surface-raised);
+            overflow: hidden;
+            border: 1px solid var(--border);
+        }
+        .progress-fill {
+            height: 100%;
+            width: 0%;
+            border-radius: 999px;
+            background: linear-gradient(90deg, #0ea5e9, #38bdf8);
+            transition: width 0.4s cubic-bezier(0.22, 1, 0.36, 1), background 0.25s ease;
+        }
+        .progress-fill.warn { background: linear-gradient(90deg, #f59e0b, #fbbf24); }
+        .progress-fill.danger { background: linear-gradient(90deg, #ef4444, #f87171); }
+        .progress-fill.ok { background: linear-gradient(90deg, #10b981, #34d399); }
+
+        /* Trends Grid */
+        .threshold-row {
+            display: flex;
+            flex-wrap: wrap;
+            gap: 8px;
+            align-items: center;
+        }
+        .th-chip {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            background: var(--surface-raised);
+            border: 1px solid var(--border);
+            border-radius: 8px;
+            padding: 4px 8px;
+            font-size: 0.76rem;
+            color: var(--text-secondary);
+        }
+        .input-sm {
+            background: var(--surface);
+            color: var(--text);
+            border: 1px solid var(--border-strong);
+            padding: 4px 7px;
+            border-radius: 6px;
+            font-size: 0.78rem;
+            font-family: var(--font-mono);
+            font-variant-numeric: tabular-nums;
+            width: 66px;
+        }
+        .input-md {
+            background: var(--surface-raised);
+            color: var(--text);
+            border: 1px solid var(--border-strong);
+            height: 34px;
+            padding: 0 10px;
+            border-radius: var(--radius-sm);
+            font-size: 0.8rem;
+            font-family: var(--font-mono);
+            font-variant-numeric: tabular-nums;
+            width: 96px;
+        }
+        .search-input {
+            background: var(--surface-raised);
+            color: var(--text);
+            border: 1px solid var(--border-strong);
+            height: 34px;
+            padding: 0 12px 0 34px;
+            border-radius: var(--radius-sm);
+            font-size: 0.82rem;
+            font-family: var(--font-sans);
+            min-width: 240px;
+            transition: border-color 0.15s ease, box-shadow 0.15s ease;
+        }
+        .search-wrap { position: relative; display: inline-flex; align-items: center; }
+        .search-wrap svg {
+            position: absolute;
+            left: 10px;
+            color: var(--text-muted);
+            pointer-events: none;
+        }
+        .trends-grid {
+            display: grid;
+            grid-template-columns: repeat(3, minmax(0, 1fr));
+            gap: 14px;
+        }
+        .chart-box {
+            background: var(--surface-raised);
+            border: 1px solid var(--border);
+            border-radius: 11px;
+            padding: 12px 14px 10px;
+        }
+        .chart-meta {
+            display: flex;
+            align-items: baseline;
+            justify-content: space-between;
+            gap: 8px;
+            margin-bottom: 6px;
+        }
+        .chart-name { font-size: 0.78rem; font-weight: 600; color: var(--text-secondary); }
+        .chart-stat { font-size: 0.82rem; font-weight: 700; font-family: var(--font-mono); font-variant-numeric: tabular-nums; }
+        .chart-sub { font-size: 0.7rem; color: var(--text-muted); font-family: var(--font-mono); margin-top: 4px; display: flex; justify-content: space-between; }
+        .sparkline { width: 100%; height: 68px; display: block; }
+
+        /* Two-column Ops Grid */
+        .split-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 18px;
+        }
+
+        /* Metadata & Sensor Sub-cards */
+        .meta-grid {
+            display: grid;
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+            gap: 10px;
+        }
+        .meta-tile {
+            background: var(--surface-raised);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 11px 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            min-width: 0;
+        }
+        .meta-tile.full { grid-column: 1 / -1; }
+        .meta-label {
+            font-size: 0.7rem;
+            text-transform: uppercase;
+            letter-spacing: 0.05em;
+            color: var(--text-muted);
+            font-weight: 600;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+        .meta-val {
+            font-size: 0.84rem;
+            font-weight: 600;
+            word-break: break-word;
+            line-height: 1.35;
+        }
+        .copy-btn {
+            border: none;
+            background: transparent;
+            color: var(--text-muted);
+            cursor: pointer;
+            padding: 2px 5px;
+            border-radius: 5px;
+            display: inline-flex;
+            align-items: center;
+            gap: 4px;
+            font-size: 0.7rem;
+            font-family: var(--font-sans);
+            transition: color 0.15s ease, background 0.15s ease;
+        }
+        .copy-btn:hover { color: var(--accent); background: var(--accent-soft); }
+
+        .sensor-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(185px, 1fr));
+            gap: 10px;
+        }
+        .sensor-tile {
+            background: var(--surface-raised);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 11px 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 7px;
+        }
+        .sensor-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 8px;
+            font-size: 0.75rem;
+            color: var(--text-muted);
+        }
+        .sensor-val {
+            font-size: 1.05rem;
+            font-weight: 700;
+            font-family: var(--font-mono);
+            font-variant-numeric: tabular-nums;
+        }
+
+        /* CPU Cores */
+        .stress-controls {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 8px;
+        }
+        .control-label {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            font-size: 0.75rem;
+            color: var(--text-muted);
+        }
+        .cores-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(136px, 1fr));
+            gap: 10px;
+        }
+        .core-tile {
+            background: var(--surface-raised);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 10px 12px;
+            display: flex;
+            flex-direction: column;
+            gap: 7px;
+            transition: border-color 0.2s ease;
+        }
+        .core-tile.hot { border-color: var(--danger-border); }
+        .core-head {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            font-size: 0.78rem;
+            font-family: var(--font-mono);
+            font-variant-numeric: tabular-nums;
+        }
+        .core-name { font-weight: 600; color: var(--text-secondary); }
+        .core-pct { font-weight: 700; }
+
+        /* GPU */
+        .gpu-grid {
+            display: grid;
+            grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+            gap: 12px;
+        }
+        .gpu-tile {
+            background: var(--surface-raised);
+            border: 1px solid var(--border);
+            border-radius: 10px;
+            padding: 14px;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+        }
+        .gpu-name { font-size: 0.88rem; font-weight: 600; }
+
+        /* Tables */
+        .table-wrap {
+            width: 100%;
+            overflow-x: auto;
+            border: 1px solid var(--border);
+            border-radius: 10px;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+            font-size: 0.82rem;
+            min-width: 560px;
+        }
+        thead { background: var(--surface-raised); }
+        th {
+            text-align: left;
+            padding: 10px 14px;
+            font-size: 0.72rem;
+            font-weight: 700;
+            text-transform: uppercase;
+            letter-spacing: 0.055em;
+            color: var(--text-muted);
+            border-bottom: 1px solid var(--border);
+            white-space: nowrap;
+        }
+        th.sortable { cursor: pointer; user-select: none; }
+        th.sortable:hover { color: var(--text); }
+        .sort-ind { margin-left: 4px; opacity: 0.75; }
+        td {
+            padding: 10px 14px;
+            border-bottom: 1px solid var(--border);
+            vertical-align: middle;
+        }
+        tbody tr:last-child td { border-bottom: none; }
+        tbody tr:hover { background: var(--surface-hover); }
+        .empty-row {
+            text-align: center;
+            color: var(--text-muted);
+            padding: 22px 14px;
+            font-size: 0.83rem;
+        }
+        .mem-cell {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            min-width: 180px;
+        }
+        .mem-bar {
+            flex: 1;
+            max-width: 110px;
+            height: 6px;
+            border-radius: 999px;
+            background: var(--surface-raised);
+            overflow: hidden;
+        }
+        .mem-bar-fill {
+            height: 100%;
+            background: var(--accent);
+            border-radius: 999px;
+        }
+
+        /* Empty Box */
+        .empty-box {
+            background: var(--surface-raised);
+            border: 1px dashed var(--border-strong);
+            border-radius: 10px;
+            padding: 18px;
+            text-align: center;
+            font-size: 0.82rem;
+            color: var(--text-muted);
+            grid-column: 1 / -1;
+        }
+
+        /* Semantic text colors */
+        .text-ok { color: var(--ok); }
+        .text-warn { color: var(--warn); }
+        .text-danger { color: var(--danger); }
+        .text-muted { color: var(--text-muted); }
+
+        /* Footer */
+        .footer {
+            display: flex;
+            flex-wrap: wrap;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 8px 4px 0;
+            font-size: 0.76rem;
+            color: var(--text-muted);
+        }
+        .footer a { color: var(--accent); text-decoration: none; }
+        .footer a:hover { text-decoration: underline; }
+        .kbd {
+            display: inline-block;
+            padding: 1px 6px;
+            border-radius: 5px;
+            border: 1px solid var(--border-strong);
+            background: var(--surface-raised);
+            font-family: var(--font-mono);
+            font-size: 0.7rem;
+            color: var(--text-secondary);
+        }
+
+        /* Toasts */
+        .toast-container {
+            position: fixed;
+            right: 20px;
+            bottom: 20px;
+            z-index: 100;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            max-width: 360px;
+            pointer-events: none;
+        }
+        .toast {
+            pointer-events: auto;
+            display: flex;
+            align-items: flex-start;
+            gap: 10px;
+            padding: 12px 14px;
+            border-radius: 10px;
+            background: var(--surface-raised);
+            color: var(--text);
+            border: 1px solid var(--border-strong);
+            box-shadow: var(--shadow-md);
+            font-size: 0.82rem;
+            line-height: 1.4;
+            animation: toast-in 0.2s ease-out;
+        }
+        .toast.ok { border-left: 3px solid var(--ok); }
+        .toast.warn { border-left: 3px solid var(--warn); }
+        .toast.danger { border-left: 3px solid var(--danger); }
+        .toast.info { border-left: 3px solid var(--accent); }
+        @keyframes toast-in {
+            from { opacity: 0; transform: translateY(8px); }
+            to { opacity: 1; transform: translateY(0); }
+        }
+
+        /* Responsive */
+        @media (max-width: 1080px) {
+            .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+            .trends-grid { grid-template-columns: 1fr; }
+            .split-grid { grid-template-columns: 1fr; }
+        }
+        @media (max-width: 640px) {
+            .topbar-inner { padding: 12px 16px; }
+            .container { padding: 14px 16px 36px; gap: 14px; }
+            .kpi-grid { grid-template-columns: 1fr; }
+            .meta-grid { grid-template-columns: 1fr; }
+            .search-input { min-width: 0; width: 100%; }
+            .host-sub { max-width: 240px; }
+        }
+        @media (prefers-reduced-motion: reduce) {
+            *, *::before, *::after {
+                animation-duration: 0.01ms !important;
+                transition-duration: 0.01ms !important;
+            }
+        }
     </style>
 </head>
 <body>
-    <div class="container">
-        <div class="header-flex">
-            <div>
-                <h1 id="host-title">Linux Server Telemetry</h1>
-                <div class="badge" id="script-loc">Script: Loading...</div>
-                <span class="status-pill" id="stress-badge">Stress: Idle</span>
-                <div id="ip-info" class="sub">Host info loading...</div>
-            </div>
-            <div>
-                <button class="btn" id="pause-btn" onclick="togglePause()">⏸ Pause</button>
-                <button class="btn" onclick="toggleTheme()">🌓 Theme</button>
-                <button class="btn" onclick="logoutAdmin()">Sign Out</button>
-            </div>
-        </div>
-
-        <div id="alert-banner" class="alert-banner"></div>
-
-        <div class="card">
-            <h3>Threshold Alerts &amp; Live Trends</h3>
-            <div class="threshold-row">
-                <label class="threshold-item">RAM % ≥ <input type="number" id="th-ram" class="input-sm" value="85" min="1" max="100" oninput="refreshAlertsAndTrends()"></label>
-                <label class="threshold-item">Disk % ≥ <input type="number" id="th-disk" class="input-sm" value="90" min="1" max="100" oninput="refreshAlertsAndTrends()"></label>
-                <label class="threshold-item">1m Load ≥ <input type="number" id="th-load" class="input-sm" value="4" min="0.1" step="0.5" oninput="refreshAlertsAndTrends()"></label>
-                <label class="threshold-item">Temp °C ≥ <input type="number" id="th-temp" class="input-sm" value="80" min="1" max="130" oninput="refreshAlertsAndTrends()"></label>
-            </div>
-            <div class="info-grid">
-                <div class="sub-card">
-                    <div class="sub" style="margin-top:0;">RAM % Trend</div>
-                    <svg id="spark-ram" class="sparkline" viewBox="0 0 240 34" preserveAspectRatio="none"></svg>
+    <header class="topbar">
+        <div class="topbar-inner">
+            <div class="brand">
+                <div class="brand-mark" aria-hidden="true">
+                    <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M22 12h-4l-3 9L9 3l-3 9H2"/>
+                    </svg>
                 </div>
-                <div class="sub-card">
-                    <div class="sub" style="margin-top:0;">1m Load Trend</div>
-                    <svg id="spark-load" class="sparkline" viewBox="0 0 240 34" preserveAspectRatio="none"></svg>
-                </div>
-                <div class="sub-card">
-                    <div class="sub" style="margin-top:0;">Peak Temp (°C) Trend</div>
-                    <svg id="spark-temp" class="sparkline" viewBox="0 0 240 34" preserveAspectRatio="none"></svg>
+                <div class="brand-text">
+                    <div class="title-row">
+                        <h1 class="host-title" id="host-title">Server Telemetry</h1>
+                        <span class="pill pill-ok" id="conn-pill"><span class="dot dot-live"></span><span id="conn-label">Connecting</span></span>
+                        <span class="pill pill-muted" id="stress-badge">Stress: Idle</span>
+                    </div>
+                    <div class="host-sub mono" id="ip-info">Loading host metadata...</div>
                 </div>
             </div>
-        </div>
 
-        <div class="card">
-            <h3>Server &amp; OS Information</h3>
-            <div id="server-info-grid" class="info-grid">Loading server details...</div>
-        </div>
-
-        <div class="grid">
-            <div class="card" id="ram-card">
-                <h3>RAM &amp; Swap</h3>
-                <div id="ram-val" class="value">-- MB</div>
-                <div class="bar-bg"><div id="ram-bar" class="bar-fill"></div></div>
-                <div id="ram-sub" class="sub">-- MB free</div>
-            </div>
-
-            <div class="card" id="load-card">
-                <h3>Load Average &amp; Network</h3>
-                <div id="cpu-val" class="value">0.00</div>
-                <div id="net-speed" class="sub">Network: --</div>
-            </div>
-
-            <div class="card" id="disk-card">
-                <h3>Root Disk (/) &amp; I/O</h3>
-                <div id="disk-val" class="value">-- GB</div>
-                <div class="bar-bg"><div id="disk-bar" class="bar-fill"></div></div>
-                <div id="disk-sub" class="sub">of -- GB Total</div>
-                <div id="disk-io" class="sub">Disk I/O: --</div>
-            </div>
-
-            <div class="card">
-                <h3 id="home-label">Home Storage</h3>
-                <div id="home-val" class="value">-- MB Free</div>
-                <div id="home-sub" class="sub">Available capacity</div>
+            <div class="topbar-actions">
+                <select id="poll-select" class="select-ctrl mono" title="Polling interval" aria-label="Polling interval">
+                    <option value="1000">1s</option>
+                    <option value="2000" selected>2s</option>
+                    <option value="5000">5s</option>
+                    <option value="10000">10s</option>
+                </select>
+                <button class="btn" id="pause-btn" onclick="togglePause()" title="Pause or resume polling (Space)">
+                    <svg id="pause-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+                        <rect width="4" height="16" x="6" y="4" rx="1"/><rect width="4" height="16" x="14" y="4" rx="1"/>
+                    </svg>
+                    <span id="pause-label">Pause</span>
+                </button>
+                <button class="btn btn-icon" id="theme-btn" onclick="toggleTheme()" title="Toggle color theme (T)" aria-label="Toggle color theme">
+                    <svg id="theme-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <circle cx="12" cy="12" r="4"/>
+                        <path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>
+                    </svg>
+                </button>
+                <button class="btn" onclick="logoutAdmin()" title="Sign out">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/>
+                        <polyline points="16 17 21 12 16 7"/>
+                        <line x1="21" x2="9" y1="12" y2="12"/>
+                    </svg>
+                    <span>Sign Out</span>
+                </button>
             </div>
         </div>
+    </header>
 
-        <div class="card">
-            <h3>Network Interfaces</h3>
-            <table>
-                <thead>
-                    <tr><th>Interface</th><th>Download (RX)</th><th>Upload (TX)</th><th>RX Err / Drop</th><th>TX Err / Drop</th></tr>
-                </thead>
-                <tbody id="net-table">
-                    <tr><td colspan="5">Loading network interfaces...</td></tr>
-                </tbody>
-            </table>
-        </div>
+    <main class="container">
+        <div id="alert-banner" class="alert-banner" role="alert"></div>
 
-        <div class="card" id="thermal-card">
-            <h3>Thermal &amp; Power Sensors</h3>
-            <div id="thermal-power-container" class="info-grid">Checking thermal &amp; power sensors...</div>
-        </div>
-
-        <div class="card">
-            <h3>GPU Telemetry</h3>
-            <div id="gpu-container" class="gpu-grid">Detecting GPU devices...</div>
-        </div>
-
-        <div class="card">
-            <div class="toolbar">
-                <h3>Per-Core CPU Usage &amp; Stress Test</h3>
-                <div class="controls-inline">
-                    <input type="number" id="stress-secs" class="input-sm" value="60" min="5" max="600" title="Duration in seconds">
-                    <input type="number" id="stress-workers" class="input-sm" placeholder="Auto cores" min="1" max="64" title="Worker processes (optional)">
-                    <button class="btn btn-action" id="stress-start-btn" onclick="runStressTest()">🔥 Run CPU Stress</button>
-                    <button class="btn btn-stop" id="stress-stop-btn" onclick="stopStressTest()" disabled>■ Stop Stress</button>
+        <!-- Executive KPI Strip -->
+        <section class="kpi-grid" aria-label="Key metrics">
+            <div class="card kpi-card" id="ram-card">
+                <div class="kpi-top">
+                    <span class="kpi-label">Memory (RAM)</span>
+                    <span class="kpi-icon" aria-hidden="true">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M6 19v-3M10 19v-3M14 19v-3M18 19v-3M8 11V9M16 11V9M12 11V9"/>
+                            <rect width="20" height="8" x="2" y="8" rx="2"/>
+                        </svg>
+                    </span>
+                </div>
+                <div id="ram-val" class="kpi-value">--%</div>
+                <div class="progress"><div id="ram-bar" class="progress-fill"></div></div>
+                <div class="kpi-sub">
+                    <span id="ram-detail" class="mono">-- / -- MB</span>
+                    <span id="ram-swap" class="mono">Swap: --</span>
                 </div>
             </div>
-            <div id="cpu-cores" class="cpu-grid">Calculating cores...</div>
-        </div>
 
-        <div class="card">
-            <h3>Docker Containers</h3>
-            <div id="docker-summary" class="sub">Checking Docker status...</div>
-            <table>
-                <thead>
-                    <tr><th>ID</th><th>Name</th><th>Image</th><th>State</th><th>CPU</th><th>Memory</th></tr>
-                </thead>
-                <tbody id="docker-table">
-                    <tr><td colspan="6">Loading containers...</td></tr>
-                </tbody>
-            </table>
-        </div>
-
-        <div class="card">
-            <div class="toolbar">
-                <h3>Active Top Processes (RSS Memory)</h3>
-                <input type="text" id="proc-filter" class="search-input" placeholder="Filter PID or process name..." oninput="renderProcesses()">
+            <div class="card kpi-card" id="load-card">
+                <div class="kpi-top">
+                    <span class="kpi-label">Load Average</span>
+                    <span class="kpi-icon" aria-hidden="true">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <rect width="16" height="16" x="4" y="4" rx="2"/>
+                            <rect width="6" height="6" x="9" y="9" rx="1"/>
+                            <path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/>
+                        </svg>
+                    </span>
+                </div>
+                <div id="cpu-val" class="kpi-value">0.00</div>
+                <div id="load-pills" class="kpi-sub mono">
+                    <span>1m / 5m / 15m</span>
+                    <span class="pill pill-accent" id="net-agg">--</span>
+                </div>
             </div>
-            <table>
-                <thead>
-                    <tr><th>PID</th><th>Command</th><th>Memory</th></tr>
-                </thead>
-                <tbody id="proc-table">
-                    <tr><td colspan="3">Loading active processes...</td></tr>
-                </tbody>
-            </table>
+
+            <div class="card kpi-card" id="disk-card">
+                <div class="kpi-top">
+                    <span class="kpi-label">Root Storage (/)</span>
+                    <span class="kpi-icon" aria-hidden="true">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <line x1="22" x2="2" y1="12" y2="12"/>
+                            <path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>
+                            <line x1="6" x2="6.01" y1="16" y2="16"/>
+                            <line x1="10" x2="10.01" y1="16" y2="16"/>
+                        </svg>
+                    </span>
+                </div>
+                <div id="disk-val" class="kpi-value">-- GB</div>
+                <div class="progress"><div id="disk-bar" class="progress-fill"></div></div>
+                <div class="kpi-sub">
+                    <span id="disk-sub" class="mono">of -- GB</span>
+                    <span id="disk-io" class="mono">I/O: --</span>
+                </div>
+            </div>
+
+            <div class="card kpi-card" id="home-card">
+                <div class="kpi-top">
+                    <span class="kpi-label" id="home-label">Home Storage</span>
+                    <span class="kpi-icon" aria-hidden="true">
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"/>
+                        </svg>
+                    </span>
+                </div>
+                <div id="home-val" class="kpi-value">-- MB</div>
+                <div class="kpi-sub">
+                    <span id="home-sub" class="mono">Free capacity</span>
+                    <a href="#thermal-card" id="peak-temp-pill" class="pill pill-muted" style="text-decoration:none;">Temp: N/A</a>
+                </div>
+            </div>
+        </section>
+
+        <!-- Live Trends & Threshold Controls -->
+        <section class="card">
+            <div class="card-header">
+                <h2 class="card-title">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/></svg>
+                    Live Trends &amp; Alert Thresholds
+                </h2>
+                <div class="threshold-row">
+                    <label class="th-chip">RAM % ≥ <input type="number" id="th-ram" class="input-sm" value="85" min="1" max="100"></label>
+                    <label class="th-chip">Disk % ≥ <input type="number" id="th-disk" class="input-sm" value="90" min="1" max="100"></label>
+                    <label class="th-chip">Load ≥ <input type="number" id="th-load" class="input-sm" value="4" min="0.1" step="0.5"></label>
+                    <label class="th-chip">Temp °C ≥ <input type="number" id="th-temp" class="input-sm" value="80" min="1" max="130"></label>
+                </div>
+            </div>
+            <div class="trends-grid">
+                <div class="chart-box">
+                    <div class="chart-meta">
+                        <span class="chart-name">Memory Usage</span>
+                        <span class="chart-stat" id="stat-ram">--%</span>
+                    </div>
+                    <svg id="spark-ram" class="sparkline" viewBox="0 0 320 68" preserveAspectRatio="none"></svg>
+                    <div class="chart-sub"><span id="peak-ram">Peak: --</span><span>0 – 100%</span></div>
+                </div>
+                <div class="chart-box">
+                    <div class="chart-meta">
+                        <span class="chart-name">1m Load Average</span>
+                        <span class="chart-stat" id="stat-load">--</span>
+                    </div>
+                    <svg id="spark-load" class="sparkline" viewBox="0 0 320 68" preserveAspectRatio="none"></svg>
+                    <div class="chart-sub"><span id="peak-load">Peak: --</span><span>Auto scale</span></div>
+                </div>
+                <div class="chart-box">
+                    <div class="chart-meta">
+                        <span class="chart-name">Peak Temperature</span>
+                        <span class="chart-stat" id="stat-temp">N/A</span>
+                    </div>
+                    <svg id="spark-temp" class="sparkline" viewBox="0 0 320 68" preserveAspectRatio="none"></svg>
+                    <div class="chart-sub"><span id="peak-temp">Peak: --</span><span>°C</span></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Per-Core CPU & Stress Controls -->
+        <section class="card">
+            <div class="card-header">
+                <h2 class="card-title">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20v2M12 2v2M17 20v2M17 2v2M2 12h2M2 17h2M2 7h2M20 12h2M20 17h2M20 7h2M7 20v2M7 2v2"/><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/></svg>
+                    Per-Core CPU &amp; Stress Diagnostics
+                </h2>
+                <div class="stress-controls">
+                    <label class="control-label">Duration
+                        <input type="number" id="stress-secs" class="input-md" value="60" min="5" max="600" title="Duration in seconds">
+                    </label>
+                    <label class="control-label">Workers
+                        <input type="number" id="stress-workers" class="input-md" placeholder="Auto" min="1" max="64" title="Worker processes (optional)">
+                    </label>
+                    <button class="btn btn-primary" id="stress-start-btn" onclick="runStressTest()">
+                        <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><polygon points="6 3 20 12 6 21 6 3"/></svg>
+                        <span>Start Stress</span>
+                    </button>
+                    <button class="btn btn-danger" id="stress-stop-btn" onclick="stopStressTest()" disabled>
+                        <svg width="12" height="12" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect width="14" height="14" x="5" y="5" rx="2"/></svg>
+                        <span>Stop</span>
+                    </button>
+                </div>
+            </div>
+            <div id="cpu-cores" class="cores-grid">
+                <div class="empty-box">Calculating per-core CPU utilization...</div>
+            </div>
+        </section>
+
+        <!-- Two-Column Ops Section: Server Metadata & Thermal/Power -->
+        <div class="split-grid">
+            <section class="card">
+                <div class="card-header">
+                    <h2 class="card-title">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></svg>
+                        Server &amp; Runtime Metadata
+                    </h2>
+                </div>
+                <div id="server-info-grid" class="meta-grid">
+                    <div class="empty-box">Loading server details...</div>
+                </div>
+            </section>
+
+            <section class="card" id="thermal-card">
+                <div class="card-header">
+                    <h2 class="card-title">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M14 4v10.54a4 4 0 1 1-4 0V4a2 2 0 0 1 4 0Z"/></svg>
+                        Thermal &amp; Power Sensors
+                    </h2>
+                </div>
+                <div id="thermal-power-container" class="sensor-grid">
+                    <div class="empty-box">Checking thermal &amp; power sensors...</div>
+                </div>
+            </section>
         </div>
 
-        <div class="footer">
-            Updated: <span id="time">--</span> | Polling: <span id="poll-mode">2s</span> | Health: <code>/healthz</code>
-        </div>
-    </div>
+        <!-- GPU Telemetry -->
+        <section class="card">
+            <div class="card-header">
+                <h2 class="card-title">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="20" height="12" x="2" y="6" rx="2"/><path d="M6 12h.01M10 12h.01M14 12h.01M18 12h.01"/></svg>
+                    GPU Telemetry
+                </h2>
+                <span class="pill pill-muted mono" id="gpu-source">source: --</span>
+            </div>
+            <div id="gpu-container" class="gpu-grid">
+                <div class="empty-box">Detecting GPU devices...</div>
+            </div>
+        </section>
+
+        <!-- Network Interfaces -->
+        <section class="card">
+            <div class="card-header">
+                <h2 class="card-title">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8"/></svg>
+                    Network Interfaces
+                </h2>
+                <span class="pill pill-muted mono" id="net-count">0 interfaces</span>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>Interface</th>
+                            <th>Download (RX)</th>
+                            <th>Upload (TX)</th>
+                            <th>RX Err / Drop</th>
+                            <th>TX Err / Drop</th>
+                        </tr>
+                    </thead>
+                    <tbody id="net-table">
+                        <tr><td colspan="5" class="empty-row">Loading network interfaces...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- Docker Containers -->
+        <section class="card">
+            <div class="card-header">
+                <h2 class="card-title">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5M12 22V12"/></svg>
+                    Docker Containers
+                </h2>
+                <span class="pill pill-muted mono" id="docker-summary">Checking Docker...</span>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th>ID</th>
+                            <th>Name</th>
+                            <th>Image</th>
+                            <th>State</th>
+                            <th>CPU</th>
+                            <th>Memory</th>
+                        </tr>
+                    </thead>
+                    <tbody id="docker-table">
+                        <tr><td colspan="6" class="empty-row">Loading containers...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <!-- Top Processes -->
+        <section class="card">
+            <div class="card-header">
+                <h2 class="card-title">
+                    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="8" x2="21" y1="6" y2="6"/><line x1="8" x2="21" y1="12" y2="12"/><line x1="8" x2="21" y1="18" y2="18"/><line x1="3" x2="3.01" y1="6" y2="6"/><line x1="3" x2="3.01" y1="12" y2="12"/><line x1="3" x2="3.01" y1="18" y2="18"/></svg>
+                    Top Processes (RSS Memory)
+                </h2>
+                <div class="search-wrap">
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                        <circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>
+                    </svg>
+                    <input type="text" id="proc-filter" class="search-input" placeholder="Filter by PID or process name..." aria-label="Filter processes" oninput="renderProcesses()">
+                </div>
+            </div>
+            <div class="table-wrap">
+                <table>
+                    <thead>
+                        <tr>
+                            <th class="sortable" onclick="sortProcesses('pid')">PID <span class="sort-ind" id="sort-pid"></span></th>
+                            <th class="sortable" onclick="sortProcesses('name')">Command <span class="sort-ind" id="sort-name"></span></th>
+                            <th class="sortable" onclick="sortProcesses('mem_mb')">Memory (RSS) <span class="sort-ind" id="sort-mem_mb">▼</span></th>
+                        </tr>
+                    </thead>
+                    <tbody id="proc-table">
+                        <tr><td colspan="3" class="empty-row">Loading active processes...</td></tr>
+                    </tbody>
+                </table>
+            </div>
+        </section>
+
+        <footer class="footer">
+            <div class="mono">Last updated: <span id="time">--</span> &bull; Interval: <span id="poll-mode">2s</span> &bull; <a href="/healthz" target="_blank" rel="noopener">/healthz</a></div>
+            <div>Shortcuts: <span class="kbd">Space</span> Pause &nbsp;<span class="kbd">T</span> Theme</div>
+        </footer>
+    </main>
+
+    <div class="toast-container" id="toasts" aria-live="polite" aria-atomic="true"></div>
 
     <script>
         let isPaused = false;
+        let pollMs = 2000;
+        let pollTimer = null;
         let latestProcesses = [];
         let latestMetrics = null;
-        const MAX_SAMPLES = 30;
+        let procSort = { key: 'mem_mb', dir: 'desc' };
+        let isOffline = false;
+        const MAX_SAMPLES = 36;
         const history = { ram: [], load: [], temp: [] };
 
         function escapeHtml(str) {
@@ -1069,22 +2247,113 @@ STATUS_HTML = """<!DOCTYPE html>
                 .replace(/"/g, '&quot;');
         }
 
+        function showToast(message, kind = 'info') {
+            const wrap = document.getElementById('toasts');
+            const el = document.createElement('div');
+            el.className = `toast ${kind}`;
+            el.textContent = message;
+            wrap.appendChild(el);
+            setTimeout(() => {
+                el.style.opacity = '0';
+                el.style.transition = 'opacity 0.2s ease';
+                setTimeout(() => el.remove(), 220);
+            }, 3400);
+        }
+
+        function copyText(text, label) {
+            if (!text) return;
+            if (navigator.clipboard && navigator.clipboard.writeText) {
+                navigator.clipboard.writeText(text).then(
+                    () => showToast(`Copied ${label} to clipboard`, 'ok'),
+                    () => showToast('Copy failed — browser denied clipboard access', 'warn')
+                );
+            } else {
+                showToast('Clipboard API unavailable on this origin', 'warn');
+            }
+        }
+
+        function updateThemeIcon() {
+            const isLight = document.documentElement.classList.contains('light-mode');
+            const icon = document.getElementById('theme-icon');
+            if (!icon) return;
+            icon.innerHTML = isLight
+                ? '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>'
+                : '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>';
+        }
+
         function toggleTheme() {
-            document.body.classList.toggle('light-mode');
+            const isLight = document.documentElement.classList.toggle('light-mode');
+            try { localStorage.setItem('telemetry-theme', isLight ? 'light' : 'dark'); } catch (e) {}
+            updateThemeIcon();
+        }
+
+        function setConnectionState(state) {
+            const pill = document.getElementById('conn-pill');
+            const label = document.getElementById('conn-label');
+            if (state === 'live') {
+                pill.className = 'pill pill-ok';
+                pill.innerHTML = '<span class="dot dot-live"></span><span id="conn-label">Live</span>';
+            } else if (state === 'paused') {
+                pill.className = 'pill pill-warn';
+                pill.innerHTML = '<span class="dot"></span><span id="conn-label">Paused</span>';
+            } else {
+                pill.className = 'pill pill-danger';
+                pill.innerHTML = '<span class="dot"></span><span id="conn-label">Disconnected</span>';
+            }
+            if (label) label.textContent = state === 'live' ? 'Live' : (state === 'paused' ? 'Paused' : 'Disconnected');
+        }
+
+        function restartPolling() {
+            if (pollTimer) clearInterval(pollTimer);
+            if (!isPaused) {
+                pollTimer = setInterval(updateDashboard, pollMs);
+            }
         }
 
         function togglePause() {
             isPaused = !isPaused;
-            document.getElementById('pause-btn').innerText = isPaused ? '▶ Resume' : '⏸ Pause';
-            document.getElementById('poll-mode').innerText = isPaused ? 'Paused' : '2s';
+            document.getElementById('pause-label').textContent = isPaused ? 'Resume' : 'Pause';
+            document.getElementById('pause-icon').innerHTML = isPaused
+                ? '<polygon points="6 3 20 12 6 21 6 3" fill="currentColor" stroke="none"/>'
+                : '<rect width="4" height="16" x="6" y="4" rx="1"/><rect width="4" height="16" x="14" y="4" rx="1"/>';
+            document.getElementById('poll-mode').textContent = isPaused ? 'Paused' : `${pollMs / 1000}s`;
+            setConnectionState(isPaused ? 'paused' : (isOffline ? 'offline' : 'live'));
+            restartPolling();
             if (!isPaused) updateDashboard();
         }
 
         async function logoutAdmin() {
-            try {
-                await fetch('/api/logout', { method: 'POST' });
-            } catch (err) {}
+            try { await fetch('/api/logout', { method: 'POST' }); } catch (err) {}
             window.location.href = '/login';
+        }
+
+        function loadThresholds() {
+            try {
+                const raw = localStorage.getItem('telemetry-thresholds');
+                if (!raw) return;
+                const saved = JSON.parse(raw);
+                if (saved.ram) document.getElementById('th-ram').value = saved.ram;
+                if (saved.disk) document.getElementById('th-disk').value = saved.disk;
+                if (saved.load) document.getElementById('th-load').value = saved.load;
+                if (saved.temp) document.getElementById('th-temp').value = saved.temp;
+            } catch (e) {}
+        }
+
+        function saveThresholds() {
+            try {
+                localStorage.setItem('telemetry-thresholds', JSON.stringify({
+                    ram: document.getElementById('th-ram').value,
+                    disk: document.getElementById('th-disk').value,
+                    load: document.getElementById('th-load').value,
+                    temp: document.getElementById('th-temp').value
+                }));
+            } catch (e) {}
+        }
+
+        function getBarLevelClass(val, threshold) {
+            if (val >= threshold) return 'danger';
+            if (val >= threshold * 0.82) return 'warn';
+            return '';
         }
 
         function pushSample(arr, val) {
@@ -1093,64 +2362,116 @@ STATUS_HTML = """<!DOCTYPE html>
             if (arr.length > MAX_SAMPLES) arr.shift();
         }
 
-        function renderSparkline(svgId, series, fixedMax) {
+        function renderSparkline(svgId, series, opts = {}) {
             const svg = document.getElementById(svgId);
             if (!svg) return;
+            const W = 320, H = 68, padX = 4, padY = 6;
+            const grid = `
+                <line x1="0" y1="${H * 0.25}" x2="${W}" y2="${H * 0.25}" stroke="currentColor" stroke-opacity="0.08" stroke-dasharray="3 4"/>
+                <line x1="0" y1="${H * 0.5}" x2="${W}" y2="${H * 0.5}" stroke="currentColor" stroke-opacity="0.08" stroke-dasharray="3 4"/>
+                <line x1="0" y1="${H * 0.75}" x2="${W}" y2="${H * 0.75}" stroke="currentColor" stroke-opacity="0.08" stroke-dasharray="3 4"/>
+            `;
             if (!series || series.length < 2) {
-                svg.innerHTML = '<text x="4" y="20" fill="#94a3b8" font-size="10">Collecting samples...</text>';
+                svg.innerHTML = `${grid}<text x="10" y="${H / 2 + 4}" fill="currentColor" fill-opacity="0.45" font-size="11" font-family="ui-monospace, monospace">Collecting samples...</text>`;
                 return;
             }
-            const width = 240;
-            const height = 34;
-            const pad = 3;
+            const color = opts.color || '#38bdf8';
             const minVal = 0;
-            const maxVal = fixedMax || Math.max(...series, 1);
+            const maxSeries = Math.max(...series);
+            const maxVal = opts.fixedMax || Math.max(maxSeries * 1.15, (opts.threshold || 0) * 1.1, 1);
             const span = Math.max(maxVal - minVal, 0.001);
 
-            const points = series.map((v, idx) => {
-                const x = (idx / (series.length - 1)) * (width - pad * 2) + pad;
+            const coords = series.map((v, idx) => {
+                const x = (idx / (series.length - 1)) * (W - padX * 2) + padX;
                 const clamped = Math.min(maxVal, Math.max(minVal, v));
-                const y = height - pad - ((clamped - minVal) / span) * (height - pad * 2);
-                return `${x.toFixed(1)},${y.toFixed(1)}`;
-            }).join(' ');
+                const y = H - padY - ((clamped - minVal) / span) * (H - padY * 2);
+                return [x, y];
+            });
+            const linePts = coords.map(p => `${p[0].toFixed(1)},${p[1].toFixed(1)}`).join(' ');
+            const first = coords[0], last = coords[coords.length - 1];
+            const areaPts = `${first[0].toFixed(1)},${H - padY} ${linePts} ${last[0].toFixed(1)},${H - padY}`;
+            const gradId = `grad-${svgId}`;
 
-            svg.innerHTML = `<polyline fill="none" stroke="#38bdf8" stroke-width="2" points="${points}" />`;
+            let thLine = '';
+            if (typeof opts.threshold === 'number' && opts.threshold > 0 && opts.threshold <= maxVal) {
+                const ty = H - padY - ((opts.threshold - minVal) / span) * (H - padY * 2);
+                thLine = `<line x1="0" y1="${ty.toFixed(1)}" x2="${W}" y2="${ty.toFixed(1)}" stroke="#f87171" stroke-opacity="0.55" stroke-width="1" stroke-dasharray="4 4"/>`;
+            }
+
+            svg.innerHTML = `
+                <defs>
+                    <linearGradient id="${gradId}" x1="0" y1="0" x2="0" y2="1">
+                        <stop offset="0%" stop-color="${color}" stop-opacity="0.32"/>
+                        <stop offset="100%" stop-color="${color}" stop-opacity="0.0"/>
+                    </linearGradient>
+                </defs>
+                ${grid}
+                ${thLine}
+                <polygon points="${areaPts}" fill="url(#${gradId})"/>
+                <polyline fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round" points="${linePts}"/>
+                <circle cx="${last[0].toFixed(1)}" cy="${last[1].toFixed(1)}" r="3.2" fill="${color}"/>
+            `;
         }
 
         function refreshAlertsAndTrends() {
-            renderSparkline('spark-ram', history.ram, 100);
-            renderSparkline('spark-load', history.load, null);
-            renderSparkline('spark-temp', history.temp, null);
-
-            if (!latestMetrics) return;
             const thRam = parseFloat(document.getElementById('th-ram').value) || 85;
             const thDisk = parseFloat(document.getElementById('th-disk').value) || 90;
             const thLoad = parseFloat(document.getElementById('th-load').value) || 4;
             const thTemp = parseFloat(document.getElementById('th-temp').value) || 80;
 
-            const ramBreach = Number(latestMetrics.ram_pct) >= thRam;
-            const diskBreach = Number(latestMetrics.disk_pct) >= thDisk;
-            const loadBreach = Number(latestMetrics.load1) >= thLoad;
-            const maxTemp = latestMetrics.thermal_power?.max_temp_c;
+            const ramBreach = latestMetrics && Number(latestMetrics.ram_pct) >= thRam;
+            const diskBreach = latestMetrics && Number(latestMetrics.disk_pct) >= thDisk;
+            const loadBreach = latestMetrics && Number(latestMetrics.load1) >= thLoad;
+            const maxTemp = latestMetrics?.thermal_power?.max_temp_c;
             const tempBreach = (maxTemp !== null && maxTemp !== undefined) && Number(maxTemp) >= thTemp;
+
+            renderSparkline('spark-ram', history.ram, { fixedMax: 100, threshold: thRam, color: ramBreach ? '#f87171' : '#38bdf8' });
+            renderSparkline('spark-load', history.load, { threshold: thLoad, color: loadBreach ? '#f87171' : '#34d399' });
+            renderSparkline('spark-temp', history.temp, { threshold: thTemp, color: tempBreach ? '#f87171' : '#fbbf24' });
+
+            if (history.ram.length) {
+                document.getElementById('stat-ram').textContent = `${history.ram[history.ram.length - 1].toFixed(1)}%`;
+                document.getElementById('peak-ram').textContent = `Peak: ${Math.max(...history.ram).toFixed(1)}%`;
+            }
+            if (history.load.length) {
+                document.getElementById('stat-load').textContent = history.load[history.load.length - 1].toFixed(2);
+                document.getElementById('peak-load').textContent = `Peak: ${Math.max(...history.load).toFixed(2)}`;
+            }
+            if (history.temp.length) {
+                document.getElementById('stat-temp').textContent = `${history.temp[history.temp.length - 1].toFixed(1)}°C`;
+                document.getElementById('peak-temp').textContent = `Peak: ${Math.max(...history.temp).toFixed(1)}°C`;
+            }
+
+            if (!latestMetrics) return;
 
             document.getElementById('ram-card').classList.toggle('alert-card', ramBreach);
             document.getElementById('disk-card').classList.toggle('alert-card', diskBreach);
             document.getElementById('load-card').classList.toggle('alert-card', loadBreach);
             document.getElementById('thermal-card').classList.toggle('alert-card', tempBreach);
 
+            const ramBar = document.getElementById('ram-bar');
+            ramBar.className = 'progress-fill ' + getBarLevelClass(Number(latestMetrics.ram_pct), thRam);
+            const diskBar = document.getElementById('disk-bar');
+            diskBar.className = 'progress-fill ' + getBarLevelClass(Number(latestMetrics.disk_pct), thDisk);
+
             const messages = [];
             if (ramBreach) messages.push(`RAM ${latestMetrics.ram_pct}% ≥ ${thRam}%`);
-            if (diskBreach) messages.push(`Root Disk ${latestMetrics.disk_pct}% ≥ ${thDisk}%`);
-            if (loadBreach) messages.push(`1m Load ${latestMetrics.load1} ≥ ${thLoad}`);
+            if (diskBreach) messages.push(`Disk ${latestMetrics.disk_pct}% ≥ ${thDisk}%`);
+            if (loadBreach) messages.push(`Load ${latestMetrics.load1} ≥ ${thLoad}`);
             if (tempBreach) messages.push(`Temp ${maxTemp}°C ≥ ${thTemp}°C`);
 
             const banner = document.getElementById('alert-banner');
             if (messages.length) {
-                banner.style.display = 'block';
-                banner.innerHTML = `<span class="warn-text">⚠ Threshold Alert:</span> ${escapeHtml(messages.join(' | '))}`;
+                banner.classList.add('visible');
+                banner.innerHTML = `
+                    <strong>
+                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3Z"/><path d="M12 9v4M12 17h.01"/></svg>
+                        Threshold Alert
+                    </strong>
+                    <div class="alert-chips">${messages.map(m => `<span class="alert-chip">${escapeHtml(m)}</span>`).join('')}</div>
+                `;
             } else {
-                banner.style.display = 'none';
+                banner.classList.remove('visible');
                 banner.innerHTML = '';
             }
         }
@@ -1163,66 +2484,90 @@ STATUS_HTML = """<!DOCTYPE html>
 
             try {
                 const res = await fetch('/api/stress?' + params.toString());
-                if (res.status === 401) {
-                    window.location.href = '/login';
-                    return;
-                }
+                if (res.status === 401) { window.location.href = '/login'; return; }
                 const data = await res.json();
-                alert(data.message);
+                showToast(data.message || 'Stress test triggered', data.status === 'started' ? 'warn' : 'info');
                 updateDashboard();
             } catch (err) {
-                alert("Failed to start CPU stress test.");
+                showToast('Failed to start CPU stress test.', 'danger');
             }
         }
 
         async function stopStressTest() {
             try {
                 const res = await fetch('/api/stress/stop');
-                if (res.status === 401) {
-                    window.location.href = '/login';
-                    return;
-                }
+                if (res.status === 401) { window.location.href = '/login'; return; }
                 const data = await res.json();
-                alert(data.message);
+                showToast(data.message || 'Stress test stopped', 'ok');
                 updateDashboard();
             } catch (err) {
-                alert("Failed to stop CPU stress test.");
+                showToast('Failed to stop CPU stress test.', 'danger');
             }
         }
 
         function renderServerInfo(data) {
             const grid = document.getElementById('server-info-grid');
-            const items = [
-                { label: 'OS / Distro', val: data.os_pretty || data.kernel },
-                { label: 'Kernel & Arch', val: `${data.kernel} (${data.arch})` },
-                { label: 'Hostname & IP', val: `${data.hostname} (${data.ip}:${data.port})` },
-                { label: 'CPU Cores & Uptime', val: `${data.cpu_count} cores | Up ${data.uptime}` },
-                { label: 'Python Runtime', val: `Python ${data.python_version}` }
-            ];
-            grid.innerHTML = items.map(item => `
-                <div class="sub-card">
-                    <div class="sub" style="margin-top:0;">${escapeHtml(item.label)}</div>
-                    <div style="margin-top:4px;"><b>${escapeHtml(item.val)}</b></div>
+            const addr = `${data.ip}:${data.port}`;
+            grid.innerHTML = `
+                <div class="meta-tile">
+                    <div class="meta-label">OS / Distribution</div>
+                    <div class="meta-val">${escapeHtml(data.os_pretty || data.kernel)}</div>
                 </div>
-            `).join('');
+                <div class="meta-tile">
+                    <div class="meta-label">Kernel &amp; Arch</div>
+                    <div class="meta-val mono">${escapeHtml(data.kernel)} (${escapeHtml(data.arch)})</div>
+                </div>
+                <div class="meta-tile">
+                    <div class="meta-label">
+                        <span>Host &amp; Address</span>
+                        <button type="button" class="copy-btn" data-copy="${escapeHtml(addr)}" data-label="address">Copy</button>
+                    </div>
+                    <div class="meta-val mono">${escapeHtml(data.hostname)} (${escapeHtml(addr)})</div>
+                </div>
+                <div class="meta-tile">
+                    <div class="meta-label">CPU &amp; Uptime</div>
+                    <div class="meta-val mono">${escapeHtml(data.cpu_count)} cores &bull; ${escapeHtml(data.uptime)}</div>
+                </div>
+                <div class="meta-tile">
+                    <div class="meta-label">Python Runtime</div>
+                    <div class="meta-val mono">Python ${escapeHtml(data.python_version)}</div>
+                </div>
+                <div class="meta-tile">
+                    <div class="meta-label">Host IP</div>
+                    <div class="meta-val mono">${escapeHtml(data.ip)}</div>
+                </div>
+                <div class="meta-tile full">
+                    <div class="meta-label">
+                        <span>Script Path</span>
+                        <button type="button" class="copy-btn" data-copy="${escapeHtml(data.path)}" data-label="script path">Copy</button>
+                    </div>
+                    <div class="meta-val mono">${escapeHtml(data.path)}</div>
+                </div>
+            `;
+            grid.querySelectorAll('.copy-btn').forEach(btn => {
+                btn.addEventListener('click', () => copyText(btn.dataset.copy, btn.dataset.label));
+            });
         }
 
         function renderNetworkInterfaces(interfaces) {
             const tbody = document.getElementById('net-table');
-            if (!interfaces || !interfaces.length) {
-                tbody.innerHTML = '<tr><td colspan="5">No non-loopback network interfaces found.</td></tr>';
+            const count = document.getElementById('net-count');
+            const list = interfaces || [];
+            count.textContent = `${list.length} interface${list.length === 1 ? '' : 's'}`;
+            if (!list.length) {
+                tbody.innerHTML = '<tr><td colspan="5" class="empty-row">No non-loopback network interfaces found.</td></tr>';
                 return;
             }
-            tbody.innerHTML = interfaces.map(iface => {
+            tbody.innerHTML = list.map(iface => {
                 const rxIssues = (iface.rx_errs > 0 || iface.rx_drop > 0);
                 const txIssues = (iface.tx_errs > 0 || iface.tx_drop > 0);
                 return `
                     <tr>
-                        <td><b>${escapeHtml(iface.name)}</b></td>
-                        <td>${escapeHtml(iface.rx_speed)}</td>
-                        <td>${escapeHtml(iface.tx_speed)}</td>
-                        <td class="${rxIssues ? 'warn-text' : ''}">${escapeHtml(iface.rx_errs)} / ${escapeHtml(iface.rx_drop)}</td>
-                        <td class="${txIssues ? 'warn-text' : ''}">${escapeHtml(iface.tx_errs)} / ${escapeHtml(iface.tx_drop)}</td>
+                        <td class="mono"><strong>${escapeHtml(iface.name)}</strong></td>
+                        <td class="mono text-ok">&darr; ${escapeHtml(iface.rx_speed)}</td>
+                        <td class="mono" style="color:var(--accent);">&uarr; ${escapeHtml(iface.tx_speed)}</td>
+                        <td class="mono"><span class="pill ${rxIssues ? 'pill-danger' : 'pill-muted'}">${escapeHtml(iface.rx_errs)} / ${escapeHtml(iface.rx_drop)}</span></td>
+                        <td class="mono"><span class="pill ${txIssues ? 'pill-danger' : 'pill-muted'}">${escapeHtml(iface.tx_errs)} / ${escapeHtml(iface.tx_drop)}</span></td>
                     </tr>
                 `;
             }).join('');
@@ -1232,58 +2577,107 @@ STATUS_HTML = """<!DOCTYPE html>
             const container = document.getElementById('thermal-power-container');
             const zones = tp?.thermal_zones || [];
             const supplies = tp?.power_supplies || [];
+            const peakPill = document.getElementById('peak-temp-pill');
+
+            if (tp?.max_temp_c !== null && tp?.max_temp_c !== undefined) {
+                const t = Number(tp.max_temp_c);
+                const thTemp = parseFloat(document.getElementById('th-temp').value) || 80;
+                peakPill.textContent = `Temp: ${t.toFixed(1)}°C`;
+                peakPill.className = `pill mono ${t >= thTemp ? 'pill-danger' : (t >= thTemp * 0.8 ? 'pill-warn' : 'pill-ok')}`;
+            } else {
+                peakPill.textContent = 'Temp: N/A';
+                peakPill.className = 'pill pill-muted mono';
+            }
 
             if (!zones.length && !supplies.length) {
-                container.innerHTML = '<div class="sub-card">No thermal zone or power supply sensors exposed on this host.</div>';
+                container.innerHTML = '<div class="empty-box">No thermal zone or power supply sensors exposed on this host.</div>';
                 return;
             }
 
-            const cards = [];
+            const tiles = [];
             for (const z of zones) {
-                const isHot = Number(z.temp_c) >= 80;
-                cards.push(`
-                    <div class="sub-card">
-                        <div class="sub" style="margin-top:0;">Thermal (${escapeHtml(z.zone)})</div>
-                        <div style="margin-top:4px;" class="${isHot ? 'warn-text' : ''}">${escapeHtml(z.label)}: ${escapeHtml(z.temp_c)}°C</div>
+                const temp = Number(z.temp_c);
+                const pct = Math.min(100, Math.max(0, (temp / 110) * 100));
+                const lvl = temp >= 80 ? 'danger' : (temp >= 62 ? 'warn' : 'ok');
+                const textCls = temp >= 80 ? 'text-danger' : (temp >= 62 ? 'text-warn' : 'text-ok');
+                tiles.push(`
+                    <div class="sensor-tile">
+                        <div class="sensor-head"><span>${escapeHtml(z.label)}</span><span class="mono">${escapeHtml(z.zone)}</span></div>
+                        <div class="sensor-val ${textCls}">${escapeHtml(z.temp_c)}°C</div>
+                        <div class="progress"><div class="progress-fill ${lvl}" style="width:${pct.toFixed(1)}%"></div></div>
                     </div>
                 `);
             }
             for (const p of supplies) {
-                const capText = (p.capacity_pct !== null && p.capacity_pct !== undefined) ? ` (${escapeHtml(p.capacity_pct)}%)` : '';
-                cards.push(`
-                    <div class="sub-card">
-                        <div class="sub" style="margin-top:0;">${escapeHtml(p.type)} (${escapeHtml(p.name)})</div>
-                        <div style="margin-top:4px;"><b>${escapeHtml(p.status)}${capText}</b></div>
+                const hasCap = p.capacity_pct !== null && p.capacity_pct !== undefined;
+                const capBar = hasCap
+                    ? `<div class="progress"><div class="progress-fill ${p.capacity_pct <= 20 ? 'danger' : 'ok'}" style="width:${Math.min(100, Math.max(0, p.capacity_pct))}%"></div></div>`
+                    : '';
+                tiles.push(`
+                    <div class="sensor-tile">
+                        <div class="sensor-head"><span>${escapeHtml(p.type)}</span><span class="mono">${escapeHtml(p.name)}</span></div>
+                        <div class="sensor-val">${escapeHtml(p.status)}${hasCap ? ` (${escapeHtml(p.capacity_pct)}%)` : ''}</div>
+                        ${capBar}
                     </div>
                 `);
             }
-            container.innerHTML = cards.join('');
+            container.innerHTML = tiles.join('');
+        }
+
+        function sortProcesses(key) {
+            if (procSort.key === key) {
+                procSort.dir = procSort.dir === 'asc' ? 'desc' : 'asc';
+            } else {
+                procSort.key = key;
+                procSort.dir = key === 'name' ? 'asc' : 'desc';
+            }
+            ['pid', 'name', 'mem_mb'].forEach(k => {
+                const el = document.getElementById(`sort-${k}`);
+                if (el) el.textContent = procSort.key === k ? (procSort.dir === 'asc' ? '▲' : '▼') : '';
+            });
+            renderProcesses();
         }
 
         function renderProcesses() {
             const q = (document.getElementById('proc-filter').value || '').trim().toLowerCase();
-            const filtered = q
+            let list = q
                 ? latestProcesses.filter(p => String(p.pid).includes(q) || String(p.name).toLowerCase().includes(q))
-                : latestProcesses;
+                : latestProcesses.slice();
+
+            const dir = procSort.dir === 'asc' ? 1 : -1;
+            list.sort((a, b) => {
+                if (procSort.key === 'name') return String(a.name).localeCompare(String(b.name)) * dir;
+                return (Number(a[procSort.key]) - Number(b[procSort.key])) * dir;
+            });
 
             const tbody = document.getElementById('proc-table');
-            if (!filtered.length) {
-                tbody.innerHTML = '<tr><td colspan="3">No matching processes.</td></tr>';
+            if (!list.length) {
+                tbody.innerHTML = '<tr><td colspan="3" class="empty-row">No matching processes found.</td></tr>';
                 return;
             }
-            tbody.innerHTML = filtered.map(p => `
-                <tr>
-                    <td><code>${escapeHtml(p.pid)}</code></td>
-                    <td><b>${escapeHtml(p.name)}</b></td>
-                    <td>${escapeHtml(p.mem_mb)} MB</td>
-                </tr>
-            `).join('');
+            const maxMem = Math.max(...latestProcesses.map(p => Number(p.mem_mb) || 0), 1);
+            tbody.innerHTML = list.map(p => {
+                const width = Math.min(100, Math.max(2, ((Number(p.mem_mb) || 0) / maxMem) * 100));
+                return `
+                    <tr>
+                        <td class="mono text-muted">${escapeHtml(p.pid)}</td>
+                        <td class="mono"><strong>${escapeHtml(p.name)}</strong></td>
+                        <td>
+                            <div class="mem-cell">
+                                <span class="mono" style="min-width:74px;">${escapeHtml(p.mem_mb)} MB</span>
+                                <div class="mem-bar"><div class="mem-bar-fill" style="width:${width.toFixed(1)}%"></div></div>
+                            </div>
+                        </td>
+                    </tr>
+                `;
+            }).join('');
         }
 
         function renderGpu(gpu) {
             const container = document.getElementById('gpu-container');
+            document.getElementById('gpu-source').textContent = `source: ${gpu?.source || 'none'}`;
             if (!gpu || !gpu.available || !gpu.devices || !gpu.devices.length) {
-                container.innerHTML = `<div class="sub-card">No discrete GPU telemetry detected (source: ${escapeHtml(gpu?.source || 'none')}).</div>`;
+                container.innerHTML = `<div class="empty-box">No discrete GPU telemetry detected on this host.</div>`;
                 return;
             }
             container.innerHTML = gpu.devices.map(d => {
@@ -1292,13 +2686,20 @@ STATUS_HTML = """<!DOCTYPE html>
                 const memLine = (d.mem_used_mb !== 'N/A' && d.mem_total_mb !== 'N/A')
                     ? `VRAM: ${escapeHtml(d.mem_used_mb)} / ${escapeHtml(d.mem_total_mb)} MB`
                     : 'VRAM: N/A';
-                const tempLine = d.temp_c !== 'N/A' ? ` | Temp: ${escapeHtml(d.temp_c)}°C` : '';
+                const tempBadge = d.temp_c !== 'N/A'
+                    ? `<span class="pill ${Number(d.temp_c) >= 80 ? 'pill-danger' : 'pill-muted'} mono">${escapeHtml(d.temp_c)}°C</span>`
+                    : '';
                 return `
-                    <div class="sub-card">
-                        <b>${escapeHtml(d.id)}: ${escapeHtml(d.name)}</b>
-                        <div class="sub">Util: ${escapeHtml(d.util_pct)}${Number.isFinite(utilNum) ? '%' : ''}${tempLine}</div>
-                        <div class="bar-bg"><div class="bar-fill" style="width: ${barWidth}%"></div></div>
-                        <div class="sub">${memLine}</div>
+                    <div class="gpu-tile">
+                        <div class="kpi-top">
+                            <span class="gpu-name">${escapeHtml(d.id)} &bull; ${escapeHtml(d.name)}</span>
+                            ${tempBadge}
+                        </div>
+                        <div class="kpi-sub mono">
+                            <span>Utilization: <strong>${escapeHtml(d.util_pct)}${Number.isFinite(utilNum) ? '%' : ''}</strong></span>
+                            <span>${memLine}</span>
+                        </div>
+                        <div class="progress"><div class="progress-fill ${barWidth >= 85 ? 'danger' : (barWidth >= 65 ? 'warn' : '')}" style="width:${barWidth}%"></div></div>
                     </div>
                 `;
             }).join('');
@@ -1309,61 +2710,72 @@ STATUS_HTML = """<!DOCTYPE html>
             const tbody = document.getElementById('docker-table');
 
             if (!docker || !docker.installed) {
-                summary.innerText = docker?.note || 'Docker not installed on this host.';
-                tbody.innerHTML = '<tr><td colspan="6">No Docker CLI available.</td></tr>';
+                summary.textContent = 'CLI not installed';
+                summary.className = 'pill pill-muted mono';
+                tbody.innerHTML = '<tr><td colspan="6" class="empty-row">Docker CLI is not available in this environment.</td></tr>';
                 return;
             }
             if (!docker.daemon_running) {
-                summary.innerHTML = `<span class="warn-text">Docker daemon not reachable:</span> ${escapeHtml(docker.note || '')}`;
-                tbody.innerHTML = '<tr><td colspan="6">Docker daemon stopped or permission denied.</td></tr>';
+                summary.textContent = 'Daemon unreachable';
+                summary.className = 'pill pill-warn mono';
+                tbody.innerHTML = `<tr><td colspan="6" class="empty-row">Docker daemon stopped or permission denied${docker.note ? ': ' + escapeHtml(docker.note) : '.'}</td></tr>`;
                 return;
             }
 
             const list = docker.containers || [];
-            summary.innerText = `${list.length} container(s) found`;
+            const running = list.filter(c => String(c.state).toLowerCase() === 'running').length;
+            summary.textContent = `${running}/${list.length} running`;
+            summary.className = `pill ${running > 0 ? 'pill-ok' : 'pill-muted'} mono`;
             if (!list.length) {
-                tbody.innerHTML = '<tr><td colspan="6">No containers found.</td></tr>';
+                tbody.innerHTML = '<tr><td colspan="6" class="empty-row">No Docker containers found.</td></tr>';
                 return;
             }
-            tbody.innerHTML = list.map(c => `
-                <tr>
-                    <td><code>${escapeHtml(c.id)}</code></td>
-                    <td><b>${escapeHtml(c.name)}</b></td>
-                    <td>${escapeHtml(c.image)}</td>
-                    <td>${escapeHtml(c.status)}</td>
-                    <td>${escapeHtml(c.cpu_pct)}</td>
-                    <td>${escapeHtml(c.mem_usage)}</td>
-                </tr>
-            `).join('');
+            tbody.innerHTML = list.map(c => {
+                const st = String(c.state || '').toLowerCase();
+                const pillCls = st === 'running' ? 'pill-ok' : (st === 'paused' ? 'pill-warn' : 'pill-muted');
+                return `
+                    <tr>
+                        <td class="mono text-muted">${escapeHtml(c.id)}</td>
+                        <td class="mono"><strong>${escapeHtml(c.name)}</strong></td>
+                        <td class="mono text-muted">${escapeHtml(c.image)}</td>
+                        <td><span class="pill ${pillCls}"><span class="dot"></span>${escapeHtml(c.status || c.state)}</span></td>
+                        <td class="mono">${escapeHtml(c.cpu_pct)}</td>
+                        <td class="mono">${escapeHtml(c.mem_usage)}</td>
+                    </tr>
+                `;
+            }).join('');
         }
 
         async function updateDashboard() {
             if (isPaused) return;
             try {
                 const res = await fetch('/api/stats');
-                if (res.status === 401) {
-                    window.location.href = '/login';
-                    return;
-                }
+                if (res.status === 401) { window.location.href = '/login'; return; }
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
                 const data = await res.json();
                 latestMetrics = data;
 
-                document.getElementById('host-title').innerText = `${data.hostname} — Server Telemetry`;
-                document.getElementById('script-loc').innerText = `Script: ${data.path}`;
-                document.getElementById('ip-info').innerText =
-                    `${data.os_pretty} | ${data.kernel} (${data.arch}) | IP: ${data.ip}:${data.port} | Uptime: ${data.uptime}`;
+                if (isOffline) {
+                    isOffline = false;
+                    showToast('Reconnected to telemetry server', 'ok');
+                }
+                setConnectionState('live');
+
+                document.getElementById('host-title').textContent = data.hostname || 'Server Telemetry';
+                document.getElementById('ip-info').textContent =
+                    `${data.os_pretty} • ${data.kernel} (${data.arch}) • ${data.ip}:${data.port} • Up ${data.uptime}`;
 
                 const stressBadge = document.getElementById('stress-badge');
                 const startBtn = document.getElementById('stress-start-btn');
                 const stopBtn = document.getElementById('stress-stop-btn');
                 if (data.stress_running) {
-                    stressBadge.innerText = `🔥 Stress: Running (${data.stress_remaining}s)`;
-                    stressBadge.className = 'status-pill warn-text';
+                    stressBadge.innerHTML = `<span class="dot dot-live"></span>Stress: ${escapeHtml(data.stress_remaining)}s left`;
+                    stressBadge.className = 'pill pill-danger mono';
                     startBtn.disabled = true;
                     stopBtn.disabled = false;
                 } else {
-                    stressBadge.innerText = 'Stress: Idle';
-                    stressBadge.className = 'status-pill ok-text';
+                    stressBadge.textContent = 'Stress: Idle';
+                    stressBadge.className = 'pill pill-muted';
                     startBtn.disabled = false;
                     stopBtn.disabled = true;
                 }
@@ -1372,26 +2784,31 @@ STATUS_HTML = """<!DOCTYPE html>
                 renderNetworkInterfaces(data.net_interfaces);
                 renderThermalPower(data.thermal_power);
 
-                document.getElementById('ram-val').innerText = `${data.used_ram} / ${data.total_ram} MB (${data.ram_pct}%)`;
-                document.getElementById('ram-bar').style.width = `${data.ram_pct}%`;
-                const swapText = data.total_swap > 0 ? ` | Swap: ${data.used_swap}/${data.total_swap} MB` : '';
-                document.getElementById('ram-sub').innerText = `${data.avail_ram} MB free${swapText}`;
+                document.getElementById('ram-val').textContent = `${data.ram_pct}%`;
+                document.getElementById('ram-bar').style.width = `${Math.min(100, Math.max(0, data.ram_pct))}%`;
+                document.getElementById('ram-detail').textContent = `${data.used_ram} / ${data.total_ram} MB`;
+                document.getElementById('ram-swap').textContent = data.total_swap > 0
+                    ? `Swap: ${data.used_swap}/${data.total_swap} MB`
+                    : 'Swap: none';
 
-                document.getElementById('cpu-val').innerText = `${data.load1.toFixed(2)}, ${data.load5.toFixed(2)}, ${data.load15.toFixed(2)}`;
-                document.getElementById('net-speed').innerText = `Network: ${data.net_speed}`;
+                document.getElementById('cpu-val').textContent = `${data.load1.toFixed(2)}`;
+                document.getElementById('load-pills').innerHTML = `
+                    <span>5m ${data.load5.toFixed(2)} &bull; 15m ${data.load15.toFixed(2)}</span>
+                    <span class="pill pill-accent mono">${escapeHtml(data.net_speed)}</span>
+                `;
 
-                document.getElementById('disk-val').innerText = `${data.free_disk} GB Free`;
-                document.getElementById('disk-bar').style.width = `${data.disk_pct}%`;
-                document.getElementById('disk-sub').innerText = `of ${data.total_disk} GB Total (${data.disk_pct}% used)`;
-                document.getElementById('disk-io').innerText = `I/O: ${data.disk_io || 'N/A'}`;
+                document.getElementById('disk-val').textContent = `${data.free_disk} GB`;
+                document.getElementById('disk-bar').style.width = `${Math.min(100, Math.max(0, data.disk_pct))}%`;
+                document.getElementById('disk-sub').textContent = `free of ${data.total_disk} GB (${data.disk_pct}%)`;
+                document.getElementById('disk-io').textContent = data.disk_io || 'I/O: N/A';
 
-                document.getElementById('home-label').innerText = `Storage (${data.home_path})`;
+                document.getElementById('home-label').textContent = `Storage (${data.home_path})`;
                 const homeVal = document.getElementById('home-val');
-                homeVal.innerText = `${data.home_free_mb} MB Free`;
-                homeVal.className = data.home_free_mb < 500 ? 'value warn-text' : 'value';
-                document.getElementById('home-sub').innerText = `${data.home_free_gb} GB available`;
+                homeVal.textContent = data.home_free_gb >= 1 ? `${data.home_free_gb} GB` : `${data.home_free_mb} MB`;
+                homeVal.className = data.home_free_mb < 500 ? 'kpi-value text-danger' : 'kpi-value';
+                document.getElementById('home-sub').textContent = `${data.home_free_mb} MB available`;
 
-                document.getElementById('time').innerText = data.timestamp;
+                document.getElementById('time').textContent = data.timestamp;
 
                 pushSample(history.ram, Number(data.ram_pct));
                 pushSample(history.load, Number(data.load1));
@@ -1407,32 +2824,66 @@ STATUS_HTML = """<!DOCTYPE html>
                     a.localeCompare(b, undefined, { numeric: true })
                 );
                 if (coreKeys.length > 0) {
-                    coresContainer.innerHTML = coreKeys.map(k => `
-                        <div class="sub-card">
-                            <b>${escapeHtml(k)}:</b> ${escapeHtml(data.cores_usage[k])}%
-                            <div class="bar-bg"><div class="bar-fill" style="width: ${escapeHtml(data.cores_usage[k])}%"></div></div>
-                        </div>
-                    `).join('');
+                    coresContainer.innerHTML = coreKeys.map(k => {
+                        const val = Number(data.cores_usage[k]) || 0;
+                        const lvl = val >= 85 ? 'danger' : (val >= 60 ? 'warn' : '');
+                        const cls = val >= 85 ? 'hot' : '';
+                        return `
+                            <div class="core-tile ${cls}">
+                                <div class="core-head">
+                                    <span class="core-name">${escapeHtml(k)}</span>
+                                    <span class="core-pct ${val >= 85 ? 'text-danger' : (val >= 60 ? 'text-warn' : '')}">${escapeHtml(val)}%</span>
+                                </div>
+                                <div class="progress"><div class="progress-fill ${lvl}" style="width:${Math.min(100, Math.max(0, val))}%"></div></div>
+                            </div>
+                        `;
+                    }).join('');
                 } else {
-                    coresContainer.innerHTML = '<div class="sub-card">Calculating cores...</div>';
+                    coresContainer.innerHTML = '<div class="empty-box">Calculating cores...</div>';
                 }
 
                 renderDocker(data.docker);
-
                 latestProcesses = data.processes || [];
                 renderProcesses();
             } catch (err) {
-                console.error("Fetch failed:", err);
+                console.error('Fetch failed:', err);
+                if (!isOffline) {
+                    isOffline = true;
+                    showToast('Lost connection to server — retrying...', 'danger');
+                }
+                setConnectionState('offline');
             }
         }
 
-        setInterval(updateDashboard, 2000);
+        // Event bindings
+        ['th-ram', 'th-disk', 'th-load', 'th-temp'].forEach(id => {
+            document.getElementById(id).addEventListener('input', () => {
+                saveThresholds();
+                refreshAlertsAndTrends();
+            });
+        });
+        document.getElementById('poll-select').addEventListener('change', e => {
+            pollMs = parseInt(e.target.value, 10) || 2000;
+            if (!isPaused) {
+                document.getElementById('poll-mode').textContent = `${pollMs / 1000}s`;
+                restartPolling();
+                showToast(`Polling interval set to ${pollMs / 1000}s`, 'info');
+            }
+        });
+        document.addEventListener('keydown', e => {
+            if (['INPUT', 'SELECT', 'TEXTAREA'].includes(document.activeElement.tagName)) return;
+            if (e.code === 'Space') { e.preventDefault(); togglePause(); }
+            if (e.key === 't' || e.key === 'T') toggleTheme();
+        });
+
+        loadThresholds();
+        updateThemeIcon();
+        restartPolling();
         updateDashboard();
     </script>
 </body>
 </html>
 """
-
 
 class ThreadingServer(socketserver.ThreadingMixIn, socketserver.TCPServer):
     allow_reuse_address = True
