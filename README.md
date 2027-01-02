@@ -8,13 +8,13 @@ A zero-dependency Python web telemetry dashboard and CPU stress-testing tool for
 2. **Thermal & Power Sensors:** Reads thermal zone temperatures (`/sys/class/thermal`) and power/battery status (`/sys/class/power_supply`) when exposed by the host.
 3. **Per-Interface Network Breakdown:** Displays aggregate and per-interface RX/TX speeds plus packet error and drop counters from `/proc/net/dev`.
 4. **Stress Test Controls & Health Endpoint:** Start or stop multi-worker CPU stress tests from the UI or API, and check service health via `/healthz`.
-5. **Live Trend Sparklines & Threshold Alerts:** Plots live browser sparklines for RAM %, 1-minute load, and peak temperature, with customizable warning thresholds and visual alerts.
+5. **Live Trend Charts & Threshold Alerts:** Plots live SVG area trend charts (with threshold reference lines and peak readouts) for RAM %, 1-minute load, and peak temperature, with customizable `localStorage`-persisted warning thresholds and visual alerts.
 6. **Built-in Authentication & Rate Limiting:** Protects the dashboard and `/api/*` endpoints using signed session cookies (`HttpOnly`, `SameSite=Lax`), PBKDF2 password hashing support, `API_KEY` header auth, and per-IP login lockout. Fails closed if no credentials are configured.
 
 Additional included views and metrics:
-- **OS & Runtime Metadata:** Distro (`/etc/os-release`), kernel, architecture, hostname, resolved local IP, port, script path, Python version, uptime, and load averages (`1m`, `5m`, `15m`).
-- **Memory, GPU, Docker & Processes:** RAM & Swap bars, `nvidia-smi` / DRM GPU telemetry, Docker container status/CPU/memory (when Docker CLI and daemon access are available), and a searchable top-processes table by RSS memory.
-- **UI Controls:** Dark/light theme toggle, pause/resume live polling, and sign out.
+- **OS & Runtime Metadata:** Distro (`/etc/os-release`), kernel, architecture, hostname, resolved local IP, port, script path (with one-click copy buttons), Python version, uptime, and load averages (`1m`, `5m`, `15m`).
+- **Memory, GPU, Docker & Processes:** RAM & Swap bars, `nvidia-smi` / DRM GPU telemetry, Docker container status/CPU/memory (when Docker CLI and daemon access are available), and a searchable, sortable top-processes table (`PID`, `Command`, `Memory (RSS)`) with proportional memory bars.
+- **Dashboard & Login UX:** Sticky header with live connection indicator (`Live` / `Paused` / `Disconnected`), configurable polling interval (`1s` / `2s` / `5s` / `10s`), persisted dark/light theme, pause/resume polling, non-blocking toast notifications, keyboard shortcuts (`Space` to pause/resume, `T` to toggle theme), password visibility toggle on `/login`, and sign out.
 
 ## Configuration (`.env`)
 
@@ -57,46 +57,140 @@ python3 -c "import server; print(server.make_password_hash('your-password'))"
 | `/api/stress` | `GET` | Yes (cookie / API key) | Starts a multi-process CPU stress test (`?seconds=60&workers=<n>`) |
 | `/api/stress/stop` | `GET` | Yes (cookie / API key) | Stops active CPU stress worker processes early |
 
-## Running with Docker Compose
+## Install & Run on a Server with Docker
 
-1. **Configure `.env`:**
-   Replace the placeholder values for `ADMIN_PASSWORD`, `API_KEY`, and `SESSION_SECRET` in `.env`.
+1. **Install Docker & Docker Compose (Ubuntu/Debian):**
+   ```bash
+   sudo apt update
+   sudo apt install -y ca-certificates curl
+   curl -fsSL https://get.docker.com | sudo sh
+   sudo usermod -aG docker $USER
+   # Log out and back in (or run: newgrp docker) so group changes take effect
+   docker --version && docker compose version
+   ```
 
-2. **Build and start in detached mode:**
+2. **Clone the repository:**
+   ```bash
+   git clone <your-repo-url> server-monitor
+   cd server-monitor
+   ```
+
+3. **Create and configure `.env`:**
+   ```bash
+   nano .env
+   ```
+   Set strong values for `ADMIN_PASSWORD`, `API_KEY`, and `SESSION_SECRET`:
+   ```env
+   PORT=5001
+   ADMIN_USER=admin
+   ADMIN_PASSWORD=your-strong-password
+   API_KEY=your-api-key
+   SESSION_SECRET=your-random-hex-secret
+   ```
+
+4. **Build and start in detached mode:**
    ```bash
    docker compose up -d --build
    ```
 
-3. **Check status and logs:**
+5. **Verify it is running:**
    ```bash
    docker compose ps
-   docker compose logs -f
+   curl http://localhost:5001/healthz
    ```
+   Open `http://<server-ip>:5001` (or your configured `PORT`) in a browser and sign in with `ADMIN_USER` and `ADMIN_PASSWORD`.
 
-4. **Stop the container:**
+6. **Common management commands:**
    ```bash
+   # View live logs
+   docker compose logs -f
+
+   # Update after pulling new code
+   git pull
+   docker compose up -d --build
+
+   # Restart or stop
+   docker compose restart
    docker compose down
    ```
 
-5. **Access the dashboard:**
-   Open `http://localhost:5001` (or your configured `PORT`) in a browser and sign in with `ADMIN_USER` and `ADMIN_PASSWORD`.
+> **Firewall tip:** If `ufw` is enabled, allow your configured port: `sudo ufw allow 5001/tcp`. For internet-facing servers, place it behind a reverse proxy (Nginx/Caddy) with HTTPS instead of exposing port `5001` directly.
 
-## Running Locally (Without Docker)
+## Install & Run on a Server with Python Virtual Environment (`venv`)
 
-No third-party packages are required (`requirements.txt` is empty).
+Requires **Python 3.10+**. No third-party packages are required (`requirements.txt` is empty), so the virtual environment keeps the setup isolated and ready for future dependencies.
 
-```bash
-export PORT=5001
-export ADMIN_USER=admin
-export ADMIN_PASSWORD="your-strong-password"
-export API_KEY="your-api-key"
-export SESSION_SECRET="your-random-hex-secret"
+1. **Install Python and `venv` (Ubuntu/Debian):**
+   ```bash
+   sudo apt update
+   sudo apt install -y python3 python3-venv python3-pip git
+   python3 --version
+   ```
 
-python3 server.py
-```
+2. **Clone the repository and create a virtual environment:**
+   ```bash
+   git clone <your-repo-url> server-monitor
+   cd server-monitor
+   python3 -m venv .venv
+   source .venv/bin/activate
+   ```
 
-Example authenticated API request:
+3. **Install requirements (currently empty, safe to run):**
+   ```bash
+   pip install -r requirements.txt
+   ```
 
-```bash
-curl -H "X-API-Key: your-api-key" http://localhost:5001/api/stats
-```
+4. **Create `.env` and load it into your shell:**
+   ```bash
+   nano .env
+   ```
+   ```env
+   PORT=5001
+   ADMIN_USER=admin
+   ADMIN_PASSWORD=your-strong-password
+   API_KEY=your-api-key
+   SESSION_SECRET=your-random-hex-secret
+   ```
+   Export the variables and start the server:
+   ```bash
+   set -a && source .env && set +a
+   python server.py
+   ```
+
+5. **Run persistently with `systemd` (recommended for servers):**
+   Create `/etc/systemd/system/server-monitor.service`:
+   ```ini
+   [Unit]
+   Description=Linux Server Telemetry & Stress Dashboard
+   After=network.target
+
+   [Service]
+   Type=simple
+   User=<your-linux-user>
+   WorkingDirectory=/path/to/server-monitor
+   EnvironmentFile=/path/to/server-monitor/.env
+   ExecStart=/path/to/server-monitor/.venv/bin/python /path/to/server-monitor/server.py
+   Restart=always
+   RestartSec=5
+
+   [Install]
+   WantedBy=multi-user.target
+   ```
+   Enable and start the service:
+   ```bash
+   sudo systemctl daemon-reload
+   sudo systemctl enable --now server-monitor
+   sudo systemctl status server-monitor
+   ```
+   View logs or update later:
+   ```bash
+   sudo journalctl -u server-monitor -f
+   # After git pull:
+   sudo systemctl restart server-monitor
+   ```
+
+6. **Verify and test the API:**
+   ```bash
+   curl http://localhost:5001/healthz
+   curl -H "X-API-Key: your-api-key" http://localhost:5001/api/stats
+   ```
